@@ -4,6 +4,7 @@
 #include <polyfem/quadrature/TetQuadrature.hpp>
 #include <polyfem/assembler/AssemblerUtils.hpp>
 #include <polyfem/assembler/HookeLinearElasticity.hpp>
+#include <polyfem/assembler/LinearElasticity.hpp>
 #include <polyfem/basis/ElementBases.hpp>
 #include <polyfem/assembler/MatParams.hpp>
 #include <polyfem/utils/Logger.hpp>
@@ -430,10 +431,17 @@ namespace polyfem::solver
 		}
 	}
 
+	bool ElasticForm::has_time_dependent_stiffness() const
+	{
+		if (const auto *isotropic = dynamic_cast<const LinearElasticity *>(&assembler_))
+			return isotropic->lame_params().is_time_dependent();
+		const auto *hooke = dynamic_cast<const HookeLinearElasticity *>(&assembler_);
+		return hooke && hooke->has_variable_frame();
+	}
+
 	void ElasticForm::compute_cached_stiffness()
 	{
-		const auto *hooke = dynamic_cast<const HookeLinearElasticity *>(&assembler_);
-		if (assembler_.is_linear() && cached_stiffness_.size() == 0 && !(hooke && hooke->has_variable_frame()))
+		if (assembler_.is_linear() && cached_stiffness_.size() == 0 && !has_time_dependent_stiffness())
 		{
 			assembler_.assemble(is_volume_, n_bases_, bases_, geom_bases_,
 								ass_vals_cache_, t_, cached_stiffness_);

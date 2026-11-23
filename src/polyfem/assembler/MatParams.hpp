@@ -114,6 +114,7 @@ namespace polyfem::assembler
 		LameParameters();
 
 		void add_multimaterial(const int index, const json &params, const bool is_volume, const std::string &stress_unit, const io::ResourceIO &resources);
+		bool is_time_dependent() const;
 
 		void lambda_mu(double px, double py, double pz, double x, double y, double z, double t, int el_id, double &lambda, double &mu) const;
 		template <typename Param, typename Point>

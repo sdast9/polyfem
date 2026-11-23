@@ -3,10 +3,13 @@
 #include <polyfem/State.hpp>
 #include <polyfem/solver/forms/BarrierContactForm.hpp>
 #include <polyfem/solver/forms/ElasticForm.hpp>
+#include <polyfem/varforms/diff/DifferentiableVarForm.hpp>
 
 #include "VarFormTestAccess.hpp"
 
 #include <cmath>
+#include <utility>
+#include <vector>
 
 using namespace polyfem;
 using namespace polyfem::solver;
@@ -56,6 +59,38 @@ namespace
 		response.hessian = difference.transpose() * relative_hessian * difference;
 		response.projected_hessian = difference.transpose() * projected * difference;
 		return response;
+	}
+
+	void set_unit_tet(State &state)
+	{
+		Eigen::MatrixXd vertices(4, 3);
+		vertices << 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.;
+		Eigen::MatrixXi cells(1, 4);
+		cells << 0, 1, 2, 3;
+		state.set_mesh(vertices, cells);
+	}
+
+	std::pair<Eigen::VectorXd, Eigen::VectorXd> unit_shear_mode(const std::vector<basis::ElementBases> &bases)
+	{
+		REQUIRE(bases.size() == 1);
+		Eigen::VectorXd unit_shear = Eigen::VectorXd::Zero(12);
+		Eigen::VectorXd reference_tangent = Eigen::VectorXd::Zero(12);
+		for (const auto &basis : bases[0].bases)
+		{
+			REQUIRE(basis.global().size() == 1);
+			const auto &node = basis.global()[0];
+			const auto &p = node.node;
+			if (p(2) == 1.)
+				unit_shear(3 * node.index) = 1.;
+			const double gradient_x = p.squaredNorm() == 0. ? -1. : p(0);
+			const double gradient_z = p.squaredNorm() == 0. ? -1. : p(2);
+			// For unit u_x at (0,0,1), sigma_xz = sigma_zx = G.
+			// K e_apex is the gradient of each shape function contracted
+			// with this stress and multiplied by the volume 1/6 m^3.
+			reference_tangent.segment<3>(3 * node.index) << gradient_z / 6., 0., gradient_x / 6.;
+		}
+		REQUIRE(unit_shear.squaredNorm() == 1.);
+		return {unit_shear, reference_tangent};
 	}
 } // namespace
 
@@ -143,33 +178,15 @@ TEST_CASE("Elastic form assembles the Hooke tangent at the current frame time", 
 	State state;
 	state.init(args, true);
 	state.set_max_threads(1);
-	Eigen::MatrixXd vertices(4, 3);
-	vertices << 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.;
-	Eigen::MatrixXi cells(1, 4);
-	cells << 0, 1, 2, 3;
-	state.set_mesh(vertices, cells);
+	set_unit_tet(state);
 	const auto formulation = std::dynamic_pointer_cast<varform::ElasticVarForm>(state.variational_formulation);
 	REQUIRE(formulation);
 	test::VarFormTestAccess::prepare(*formulation);
 	const auto data = test::VarFormTestAccess::elastic_form_data(*formulation);
 	REQUIRE(data.space.n_bases == 4);
-	REQUIRE(data.bases.size() == 1);
 	ElasticForm form(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, data.assembly_cache, 0., 1., true);
 
-	Eigen::VectorXd unit_shear = Eigen::VectorXd::Zero(12);
-	Eigen::VectorXd reference_tangent = Eigen::VectorXd::Zero(12);
-	for (const auto &basis : data.bases[0].bases)
-	{
-		REQUIRE(basis.global().size() == 1);
-		const auto &node = basis.global()[0];
-		const auto &p = node.node;
-		if (p(2) == 1.)
-			unit_shear(3 * node.index) = 1.;
-		const double gradient_x = p.squaredNorm() == 0. ? -1. : p(0);
-		const double gradient_z = p.squaredNorm() == 0. ? -1. : p(2);
-		reference_tangent.segment<3>(3 * node.index) << gradient_z / 6., 0., gradient_x / 6.;
-	}
-	REQUIRE(unit_shear.squaredNorm() == 1.);
+	const auto [unit_shear, reference_tangent] = unit_shear_mode(data.bases);
 	constexpr double displacement = 0.01;
 	const Eigen::VectorXd x = displacement * unit_shear;
 	for (const int time : {0, 1, 2, 1})
@@ -187,4 +204,63 @@ TEST_CASE("Elastic form assembles the Hooke tangent at the current frame time", 
 		form.second_derivative(x, tangent);
 		check_components(tangent * unit_shear, shear_modulus * reference_tangent, 1e-8);
 	}
+}
+
+TEST_CASE("Isotropic elastic form uses the current modulus in its tangent", "[physics_oracle][elastic_form][material_time]")
+{
+	const json args = {
+		{"geometry", json::array({{{"mesh", "unused.msh"}}})},
+		{"materials", {{"type", "LinearElasticity"}, {"E", "30000*(1+t)"}, {"nu", 0.25}}},
+		{"space", {{"discr_order", 1}}},
+		{"contact", {{"enabled", false}}},
+		{"solver", {{"max_threads", 1}}},
+		{"boundary_conditions", {{"dirichlet_boundary", json::array({{{"id", "all"}, {"value", {0, 0, 0}}}})}}},
+	};
+	State state;
+	state.init(args, true);
+	state.set_max_threads(1);
+	set_unit_tet(state);
+	const auto formulation = std::dynamic_pointer_cast<varform::ElasticVarForm>(state.variational_formulation);
+	REQUIRE(formulation);
+	test::VarFormTestAccess::prepare(*formulation);
+	const auto data = test::VarFormTestAccess::elastic_form_data(*formulation);
+	REQUIRE(data.space.n_bases == 4);
+	const auto [unit_shear, reference_tangent] = unit_shear_mode(data.bases);
+	ElasticForm form(data.space.n_bases, data.bases, data.space.geometry_basis_list(), data.assembler, data.assembly_cache, 0., 1., true);
+	const Eigen::VectorXd x = 0.01 * unit_shear;
+	for (const int time : {0, 1, 2, 1})
+	{
+		CAPTURE(time);
+		form.update_quantities(time, x);
+		StiffnessMatrix tangent;
+		form.second_derivative(x, tangent);
+		check_components(tangent * unit_shear, (12000. * (1 + time)) * reference_tangent, 1e-8);
+	}
+}
+
+TEST_CASE("Static elastic adjoint samples orthotropic axes at the solve time", "[physics_oracle][orthotropic][material_time]")
+{
+	const json rotation = {"cos(pi*t/2)", "-sin(pi*t/2)", 0, "sin(pi*t/2)", "cos(pi*t/2)", 0, 0, 0, 1};
+	const json args = {
+		{"geometry", json::array({{{"mesh", "unused.msh"}}})},
+		{"materials", {{"type", "HookeLinearElasticity"}, {"elasticity_tensor", {80000, 70000, 60000, 0.2, 0.17, 0.13, 5000, 12000, 9000}}, {"fiber_direction", rotation}}},
+		{"space", {{"discr_order", 1}}},
+		{"contact", {{"enabled", false}}},
+		{"solver", {{"max_threads", 1}}},
+		{"boundary_conditions", {{"dirichlet_boundary", json::array({{{"id", "all"}, {"value", {0, 0, 0}}}})}}},
+	};
+	State state;
+	state.init(args, true, true);
+	state.set_max_threads(1);
+	set_unit_tet(state);
+	const auto diff = std::dynamic_pointer_cast<varform::DifferentiableVarForm>(state.variational_formulation);
+	REQUIRE(diff);
+	diff->prepare();
+	const auto &space = diff->primary_space();
+	REQUIRE(space.n_bases == 4);
+	const auto [unit_shear, reference_tangent] = unit_shear_mode(space.basis_list());
+	StiffnessMatrix stiffness;
+	diff->build_stiffness_matrix(stiffness);
+	// The static solve uses t=1. The quarter-turn selects G_yz.
+	check_components(stiffness * unit_shear, 5000. * reference_tangent, 1e-8);
 }

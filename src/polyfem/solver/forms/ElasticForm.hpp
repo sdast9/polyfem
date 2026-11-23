@@ -89,6 +89,8 @@ namespace polyfem::solver
 			x_prev_ = x;
 		}
 
+		bool has_time_dependent_stiffness() const;
+
 		/// @brief Determine the maximum step size allowable between the current and next solution
 		/// @param x0 Current solution (step size = 0)
 		/// @param x1 Next solution (step size = 1)

@@ -546,6 +546,13 @@ namespace polyfem::assembler
 		is_lambda_mu_ = true;
 	}
 
+	bool LameParameters::is_time_dependent() const
+	{
+		const auto depends_on_time = [](const utils::ExpressionValue &value) { return value.is_time_dependent(); };
+		return std::any_of(lambda_or_E_.begin(), lambda_or_E_.end(), depends_on_time)
+			   || std::any_of(mu_or_nu_.begin(), mu_or_nu_.end(), depends_on_time);
+	}
+
 	void LameParameters::lambda_mu(double px, double py, double pz, double x, double y, double z, double t, int el_id, double &lambda, double &mu) const
 	{
 		assert(lambda_or_E_.size() == 1 || el_id < lambda_or_E_.size());

@@ -129,9 +129,11 @@ namespace polyfem::varform
 	void DifferentiableVarForm::build_stiffness_matrix(StiffnessMatrix &stiffness) const
 	{
 		const FESpace &space = primary_space();
+		// Match the material time of the forward static elasticity solve.
+		const double time = !get_problem().is_scalar() && !get_problem().is_time_dependent() ? 1.0 : 0.0;
 		primary_assembler().assemble(
 			get_mesh().is_volume(), space.n_bases, space.basis_list(), space.geometry_basis_list(),
-			assembly_cache(), 0, stiffness);
+			assembly_cache(), time, stiffness);
 	}
 
 	std::vector<int> DifferentiableVarForm::primitive_to_node() const

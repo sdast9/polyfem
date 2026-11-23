@@ -1,7 +1,5 @@
 #include "LinearElasticVarForm.hpp"
 
-#include <polyfem/assembler/HookeLinearElasticity.hpp>
-
 #include <polyfem/solver/forms/BodyForm.hpp>
 #include <polyfem/solver/forms/ElasticForm.hpp>
 #include <polyfem/solver/forms/InertiaForm.hpp>
@@ -213,7 +211,8 @@ namespace polyfem::varform
 			boundary_.local_neumann_boundary, rhs_);
 
 		StiffnessMatrix A;
-		build_stiffness_mat(A);
+		// Static loads, prescribed displacements and output use time 1.
+		build_stiffness_mat(A, 1.0);
 
 		Eigen::VectorXd b = rhs_;
 		solve_linear_system(solver, A, b, args["output"]["advanced"]["spectrum"], sol);
@@ -230,8 +229,7 @@ namespace polyfem::varform
 		auto solver = polysolve::linear::Solver::create(args["solver"]["linear"], logger());
 		logger().info("{}...", solver->name());
 
-		const auto *hooke = dynamic_cast<const assembler::HookeLinearElasticity *>(primary_assembler_.get());
-		const bool variable_stiffness = hooke && hooke->has_variable_frame();
+		const bool variable_stiffness = solve_data_.elastic_form->has_time_dependent_stiffness();
 
 		// the initial state is exported with the load of t0, not of the first step
 		solve_data_.body_form->update_quantities(t0, sol);
@@ -245,7 +243,7 @@ namespace polyfem::varform
 
 		StiffnessMatrix stiffness;
 		if (!variable_stiffness)
-			build_stiffness_mat(stiffness);
+			build_stiffness_mat(stiffness, t0);
 
 		for (int t = 1; t <= time_steps; ++t)
 		{
