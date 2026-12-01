@@ -32,6 +32,9 @@ namespace polyfem::solver
 
 		std::string name() const override { return "pressure"; }
 
+		/// Physical applied force at the exported frame, including constrained DOFs.
+		Eigen::VectorXd force_at_output_time(const double time, const Eigen::VectorXd &x) const;
+
 	protected:
 		/// @brief Compute the value of the body force form
 		/// @param x Current solution
@@ -55,6 +58,8 @@ namespace polyfem::solver
 		void update_quantities(const double t, const Eigen::VectorXd &x) override;
 
 	private:
+		Eigen::VectorXd compute_force(const Eigen::VectorXd &x, const double time, const std::vector<int> &dirichlet_nodes) const;
+
 		double t_;       ///< Current time
 		const int ndof_; ///< Number of degrees of freedom
 

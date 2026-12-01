@@ -31,12 +31,20 @@ namespace polyfem::solver
 
 	void PressureForm::first_derivative_unweighted(const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const
 	{
-		// REMEMBER -!!!!!
-		Eigen::VectorXd pressure_gradv, pressure_cavity_gradv;
-		pressure_assembler_.compute_energy_grad(x, local_pressure_boundary_, dirichlet_nodes_, n_boundary_samples_, t_, pressure_gradv);
-		pressure_assembler_.compute_cavity_energy_grad(x, local_pressure_cavity_, dirichlet_nodes_, n_boundary_samples_, t_, pressure_cavity_gradv);
-		gradv = pressure_gradv + pressure_cavity_gradv;
-		gradv *= -1;
+		gradv = -compute_force(x, t_, dirichlet_nodes_);
+	}
+
+	Eigen::VectorXd PressureForm::force_at_output_time(const double time, const Eigen::VectorXd &x) const
+	{
+		return compute_force(x, time, {});
+	}
+
+	Eigen::VectorXd PressureForm::compute_force(const Eigen::VectorXd &x, const double time, const std::vector<int> &dirichlet_nodes) const
+	{
+		Eigen::VectorXd boundary_force, cavity_force;
+		pressure_assembler_.compute_energy_grad(x, local_pressure_boundary_, dirichlet_nodes, n_boundary_samples_, time, boundary_force);
+		pressure_assembler_.compute_cavity_energy_grad(x, local_pressure_cavity_, dirichlet_nodes, n_boundary_samples_, time, cavity_force);
+		return boundary_force + cavity_force;
 	}
 
 	void PressureForm::second_derivative_unweighted(const Eigen::VectorXd &x, StiffnessMatrix &hessian) const

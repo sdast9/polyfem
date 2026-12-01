@@ -23,6 +23,7 @@
 
 #include <polyfem/solver/forms/BodyForm.hpp>
 #include <polyfem/solver/forms/ContactForm.hpp>
+#include <polyfem/solver/forms/PressureForm.hpp>
 
 #include <polyfem/time_integrator/ImplicitTimeIntegrator.hpp>
 #include <polyfem/utils/BoundarySampler.hpp>
@@ -503,6 +504,9 @@ namespace polyfem::varform
 	{
 		if (!form || !form->enabled())
 			return Eigen::VectorXd::Zero(solution.size());
+
+		if (const auto *pressure = dynamic_cast<const solver::PressureForm *>(form))
+			return pressure->force_at_output_time(time, solution);
 
 		if (output_time_phase_ == OutputTimePhase::InitialHistoryHead)
 		{
