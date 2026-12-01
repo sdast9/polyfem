@@ -225,6 +225,40 @@ namespace polyfem::test
 				form.space_.geometry_basis_list(), *form.problem);
 		}
 
+		/// A pressure assembler for a chosen loaded surface and Dirichlet DOF list.
+		static std::shared_ptr<assembler::PressureAssembler> build_pressure_assembler(
+			varform::ElasticVarForm &form,
+			const std::vector<mesh::LocalBoundary> &local_pressure_boundary,
+			const std::vector<int> &dirichlet_nodes)
+		{
+			const io::OutputSpace output = form.output_space();
+			if (output.obstacle == nullptr)
+				throw std::runtime_error("Elastic pressure fixture requires obstacle storage.");
+			return std::make_shared<assembler::PressureAssembler>(
+				*form.primary_assembler_, *form.mesh_, *output.obstacle,
+				local_pressure_boundary, form.boundary_.local_pressure_cavity,
+				dirichlet_nodes, form.elastic_primitive_to_node(), form.elastic_node_to_primitive(),
+				form.space_.n_bases, form.mesh_->dimension(), form.space_.basis_list(),
+				form.space_.geometry_basis_list(), *form.problem);
+		}
+
+		/// The nodal force the elastic output exports for the form named @p name
+		/// (the "<name>_forces" field) at @p time, with the export's own scaling.
+		static Eigen::VectorXd exported_nodal_force(
+			const varform::NonlinearElasticVarForm &form, const std::string &name,
+			const Eigen::VectorXd &solution, const double time)
+		{
+			const solver::SolveData &solve_data = form.solve_data_;
+			const auto *time_integrator = solve_data.time_integrator.get();
+			// elastic_force_scale() without a solved-step scale, as in snapshot_output_fields.
+			const double scaling = time_integrator ? time_integrator->acceleration_scaling() : 1;
+			for (const auto &[form_name, named_form] : solve_data.named_forms())
+				if (form_name == name)
+					return static_cast<const varform::ElasticVarForm &>(form).nodal_output_force(
+						form_name, named_form.get(), time_integrator, solution, time, scaling);
+			throw std::runtime_error("No form named " + name);
+		}
+
 		static void set_materials(varform::ElasticVarForm &form, assembler::Assembler &assembler)
 		{
 			form.set_materials(assembler, form.mesh_->dimension());
