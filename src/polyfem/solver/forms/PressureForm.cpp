@@ -51,5 +51,6 @@ namespace polyfem::solver
 	void PressureForm::update_quantities(const double t, const Eigen::VectorXd &x)
 	{
 		this->t_ = t;
+		pressure_assembler_.report_nonconservative_pressure(t);
 	}
 } // namespace polyfem::solver

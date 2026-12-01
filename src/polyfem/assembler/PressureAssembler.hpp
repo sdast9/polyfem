@@ -72,6 +72,36 @@ namespace polyfem
 			const double gamma_ = 1.4;
 		};
 
+		/// Geometric class of one connected component of a loaded surface.
+		enum class PressureClosure
+		{
+			Closed,   ///< every edge is shared by exactly two loaded faces
+			FixedRim, ///< every displacement DOF of every rim node is Dirichlet
+			Open,     ///< a rim DOF is free, or an edge is shared by more than two loaded faces
+			Unknown   ///< surface type or basis connectivity could not be classified
+		};
+
+		/// Sampled spatial distribution of the pressure over a component at one time.
+		enum class PressureDistribution
+		{
+			Zero,
+			Uniform,
+			NonUniform,
+			Unknown
+		};
+
+		/// One connected component (faces joined through shared edges) of a
+		/// loaded surface. Its class does not depend on time.
+		struct PressurePatch
+		{
+			PressureClosure closure = PressureClosure::Unknown;
+			std::vector<mesh::LocalBoundary> faces; ///< one entry per loaded face
+			std::vector<int> boundary_ids;          ///< sorted surface ids of the faces
+			int n_rim_edges = 0;                    ///< edges (vertices in 2D) of exactly one loaded face
+			int n_nonmanifold_edges = 0;            ///< edges of more than two loaded faces
+			int n_free_rim_dofs = 0;                ///< displacement DOFs of rim nodes that are not Dirichlet
+		};
+
 		// computes the rhs of a problem by \int \phi rho rhs
 		class PressureAssembler
 		{
@@ -138,6 +168,25 @@ namespace polyfem
 				const int n_vertices,
 				StiffnessMatrix &hess) const;
 
+			/// Split a loaded surface into connected components and classify each
+			/// one. A rim node includes the higher-order nodes on rim edges.
+			std::vector<PressurePatch> classify_patches(
+				const std::vector<mesh::LocalBoundary> &local_boundary,
+				const std::vector<int> &dirichlet_nodes) const;
+			/// Pressure distribution over @p patch at time @p t.
+			PressureDistribution pressure_distribution(const PressurePatch &patch, const double t) const;
+			/// Whether @p patch passes the sufficient potential check at time @p t:
+			/// zero pressure, or uniform pressure on a closed or fixed-rim patch.
+			bool is_conservative(const PressurePatch &patch, const double t) const;
+
+			/// Components of the pressure boundary, classified at construction.
+			const std::vector<PressurePatch> &pressure_boundary_patches() const { return pressure_boundary_patches_; }
+			/// Whether every component of the pressure boundary is conservative at @p t.
+			bool is_pressure_boundary_conservative(const double t) const;
+			/// Log once, the first time the pressure boundary does not pass the potential check.
+			/// @return Whether this call logged the message.
+			bool report_nonconservative_pressure(const double t) const;
+
 			inline const Problem &problem() const { return problem_; }
 			inline const mesh::Mesh &mesh() const { return mesh_; }
 			inline const std::vector<basis::ElementBases> &bases() const { return bases_; }
@@ -184,10 +233,6 @@ namespace polyfem
 				const double t = 0,
 				const bool multiply_pressure = false) const;
 
-			bool is_closed_or_boundary_fixed(
-				const std::vector<mesh::LocalBoundary> &local_boundary,
-				const std::vector<int> &dirichlet_nodes) const;
-
 		private:
 			const Assembler &assembler_;
 			const mesh::Mesh &mesh_;
@@ -204,6 +249,9 @@ namespace polyfem
 			const std::vector<int> primitive_to_nodes_;
 			const std::vector<int> node_to_primitives_;
 			std::set<int> relevant_pressure_nodes_;
+
+			std::vector<PressurePatch> pressure_boundary_patches_;
+			mutable bool nonconservative_reported_ = false;
 		};
 	} // namespace assembler
 } // namespace polyfem

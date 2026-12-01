@@ -10,7 +10,13 @@
 #include <polyfem/autogen/auto_p_bases.hpp>
 #include <polyfem/io/Evaluator.hpp>
 
-#include <igl/boundary_loop.h>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <numeric>
+#include <set>
+#include <string>
+#include <unordered_set>
 
 namespace polyfem
 {
@@ -46,14 +52,6 @@ namespace polyfem
 				}
 			};
 
-			class LocalThreadPrimitiveStorage
-			{
-			public:
-				std::vector<Eigen::VectorXi> faces;
-
-				LocalThreadPrimitiveStorage() {}
-			};
-
 			class LocalThreadMatStorage
 			{
 			public:
@@ -69,21 +67,6 @@ namespace polyfem
 			{
 				g1_up = (wedge_product(g1, g2) * g2) / (g1.dot(wedge_product(g1, g2) * g2));
 				g2_up = (wedge_product(g2, g1) * g1) / (g2.dot(wedge_product(g2, g1) * g1));
-			}
-
-			void boundary_loop_2d(const Eigen::MatrixXi &F, std::vector<int> &L)
-			{
-				std::set<int> vertices_set;
-				for (int i = 0; i < F.rows(); ++i)
-					for (int j = 0; j < 2; ++j)
-					{
-						if (vertices_set.find(F(i, j)) != vertices_set.end())
-							vertices_set.erase(F(i, j));
-						else
-							vertices_set.insert(F(i, j));
-					}
-
-				L = std::vector<int>(vertices_set.begin(), vertices_set.end());
 			}
 		} // namespace
 
@@ -818,78 +801,273 @@ namespace polyfem
 			hess.setFromTriplets(all_entries.begin(), all_entries.end());
 		}
 
-		bool PressureAssembler::is_closed_or_boundary_fixed(
+		std::vector<PressurePatch> PressureAssembler::classify_patches(
 			const std::vector<mesh::LocalBoundary> &local_boundary,
 			const std::vector<int> &dirichlet_nodes) const
 		{
-			if (local_boundary.size() == 0)
-				return true;
+			std::vector<PressurePatch> patches;
 
-			auto storage = utils::create_thread_storage(LocalThreadPrimitiveStorage());
+			// One entry per loaded face. A rim candidate ("entity") is an edge
+			// of a triangle in 3D (key: sorted corner node pair) or an end
+			// vertex of a segment in 2D (key: corner node, -1).
+			using Key = std::pair<int, int>;
+			std::vector<mesh::LocalBoundary> faces;
+			std::map<Key, std::vector<int>> entity_faces;
+			std::map<Key, std::set<int>> entity_nodes;
+			bool unknown = false;
 
-			utils::maybe_parallel_for(local_boundary.size(), [&](int start, int end, int thread_id) {
-				LocalThreadPrimitiveStorage &local_storage = utils::get_local_thread_storage(storage, thread_id);
+			const auto add_globals = [](const basis::Basis &b, std::set<int> &out) {
+				for (const auto &g : b.global())
+					out.insert(g.index);
+			};
 
-				ElementAssemblyValues vals;
-				Eigen::MatrixXd points, uv, normals, deform_mat, trafo;
-				Eigen::VectorXd weights;
-				Eigen::VectorXi global_primitive_ids;
-				for (int lb_id = start; lb_id < end; ++lb_id)
-				{
-					const auto &lb = local_boundary[lb_id];
-					const int e = lb.element_id();
-					const basis::ElementBases &bs = bases_[e];
-					const basis::ElementBases &gbs = gbases_[e];
-
-					for (int i = 0; i < lb.size(); ++i)
-					{
-						const int primitive_global_id = lb.global_primitive_id(i);
-						const auto nodes = bs.local_nodes_for_primitive(primitive_global_id, mesh_);
-
-						points.resize(0, size_);
-						vals.compute(e, mesh_.is_volume(), points, bs, gbs);
-
-						if (!((lb.type() == BoundaryType::TRI_LINE) || (lb.type() == BoundaryType::TRI)))
-						{
-							logger().warn("Detected element not triangle or tet, cannot check if pressure boundary is closed");
-							return;
-						}
-
-						Eigen::VectorXi face(size_);
-						// Assuming the geometric nodes are listed in the beginning
-						for (int n = 0; n < size_; ++n)
-						{
-							const AssemblyValues &v = vals.basis_values[nodes(n)];
-							assert(v.global.size() == 1);
-							face(n) = v.global[0].index;
-						}
-						local_storage.faces.push_back(face);
-					}
-				}
-			});
-
-			Eigen::MatrixXi F(0, size_);
-			int count = 0;
-			for (const LocalThreadPrimitiveStorage &local_storage : storage)
+			for (const auto &lb : local_boundary)
 			{
-				for (int i = 0; i < local_storage.faces.size(); ++i)
+				const basis::ElementBases &bs = bases_[lb.element_id()];
+				for (int i = 0; i < lb.size(); ++i)
 				{
-					F.conservativeResize(count + 1, size_);
-					F.row(count) = local_storage.faces[i];
-					++count;
+					const int face_id = faces.size();
+					faces.emplace_back(lb.element_id(), lb.type());
+					faces.back().add_boundary_primitive(lb.global_primitive_id(i), lb.local_primitive_id(i));
+
+					if (!((lb.type() == BoundaryType::TRI_LINE) || (lb.type() == BoundaryType::TRI)))
+					{
+						unknown = true;
+						continue;
+					}
+
+					const Eigen::VectorXi nodes = bs.local_nodes_for_primitive(lb.global_primitive_id(i), mesh_);
+					const auto corner = [&](const Eigen::Index c) {
+						const auto &g = bs.bases[nodes(c)].global();
+						return g.size() == 1 ? g.front().index : -1;
+					};
+
+					if (size_ == 2)
+					{
+						// tri_edge_local_nodes orders the two endpoints around the edge-interior nodes.
+						if (nodes.size() < 2 || corner(0) < 0 || corner(nodes.size() - 1) < 0)
+						{
+							unknown = true;
+							continue;
+						}
+						for (const Eigen::Index c : {Eigen::Index(0), nodes.size() - 1})
+						{
+							const Key key{corner(c), -1};
+							entity_faces[key].push_back(face_id);
+							add_globals(bs.bases[nodes(c)], entity_nodes[key]);
+						}
+						continue;
+					}
+
+					// Triangle nodes: three corners, then the p - 1 nodes of edge k
+					// (corners k and k + 1) for k = 0, 1, 2, then interior nodes.
+					int p = 1;
+					while (p < 32 && 3 + 3 * (p - 1) + std::max(0, (p - 1) * (p - 2) / 2) != nodes.size())
+						++p;
+					if (p == 32 || corner(0) < 0 || corner(1) < 0 || corner(2) < 0)
+					{
+						unknown = true;
+						continue;
+					}
+					for (int k = 0; k < 3; ++k)
+					{
+						const int a = corner(k), b = corner((k + 1) % 3);
+						const Key key{std::min(a, b), std::max(a, b)};
+						entity_faces[key].push_back(face_id);
+						std::set<int> &on_edge = entity_nodes[key];
+						add_globals(bs.bases[nodes(k)], on_edge);
+						add_globals(bs.bases[nodes((k + 1) % 3)], on_edge);
+						for (int m = 0; m < p - 1; ++m)
+							add_globals(bs.bases[nodes(3 + k * (p - 1) + m)], on_edge);
+					}
 				}
 			}
 
-			std::vector<int> L;
-			if (size_ == 2)
-				boundary_loop_2d(F, L);
-			else
-				igl::boundary_loop(F, L);
+			if (faces.empty())
+				return patches;
 
-			for (const int &l : L)
-				if (std::find(dirichlet_nodes.begin(), dirichlet_nodes.end(), l * size_) == dirichlet_nodes.end())
+			const auto ids_of = [&](const std::vector<mesh::LocalBoundary> &patch_faces) {
+				std::set<int> ids;
+				for (const auto &f : patch_faces)
+					ids.insert(mesh_.get_boundary_id(f.global_primitive_id(0)));
+				return std::vector<int>(ids.begin(), ids.end());
+			};
+
+			if (unknown)
+			{
+				PressurePatch patch;
+				patch.closure = PressureClosure::Unknown;
+				patch.boundary_ids = ids_of(faces);
+				patch.faces = std::move(faces);
+				patches.push_back(std::move(patch));
+				return patches;
+			}
+
+			// Connected components: faces that share an edge (a vertex in 2D).
+			std::vector<int> parent(faces.size());
+			std::iota(parent.begin(), parent.end(), 0);
+			const auto root = [&](int f) {
+				while (parent[f] != f)
+					f = parent[f] = parent[parent[f]];
+				return f;
+			};
+			for (const auto &[key, fs] : entity_faces)
+				for (size_t j = 1; j < fs.size(); ++j)
+					parent[root(fs[j])] = root(fs[0]);
+
+			std::map<int, int> component_of_root;
+			for (int f = 0; f < faces.size(); ++f)
+			{
+				const int r = root(f);
+				if (component_of_root.find(r) == component_of_root.end())
+				{
+					component_of_root[r] = patches.size();
+					patches.emplace_back();
+				}
+				patches[component_of_root[r]].faces.push_back(faces[f]);
+			}
+
+			const std::unordered_set<int> dirichlet(dirichlet_nodes.begin(), dirichlet_nodes.end());
+			std::vector<std::set<int>> rim_nodes(patches.size());
+			for (const auto &[key, fs] : entity_faces)
+			{
+				const int c = component_of_root[root(fs[0])];
+				if (fs.size() == 1)
+				{
+					++patches[c].n_rim_edges;
+					rim_nodes[c].insert(entity_nodes[key].begin(), entity_nodes[key].end());
+				}
+				else if (fs.size() > 2)
+					++patches[c].n_nonmanifold_edges;
+			}
+
+			for (size_t c = 0; c < patches.size(); ++c)
+			{
+				PressurePatch &patch = patches[c];
+				for (const int node : rim_nodes[c])
+					for (int d = 0; d < size_; ++d)
+						if (dirichlet.find(node * size_ + d) == dirichlet.end())
+							++patch.n_free_rim_dofs;
+
+				if (patch.n_nonmanifold_edges > 0)
+					patch.closure = PressureClosure::Open;
+				else if (patch.n_rim_edges == 0)
+					patch.closure = PressureClosure::Closed;
+				else
+					patch.closure = patch.n_free_rim_dofs == 0 ? PressureClosure::FixedRim : PressureClosure::Open;
+				patch.boundary_ids = ids_of(patch.faces);
+			}
+
+			return patches;
+		}
+
+		PressureDistribution PressureAssembler::pressure_distribution(const PressurePatch &patch, const double t) const
+		{
+			// This finite sample is a diagnostic for spatial variation, not a proof of uniformity.
+			const QuadratureOrders resolution{{5, 5}};
+			double p_min = std::numeric_limits<double>::infinity();
+			double p_max = -std::numeric_limits<double>::infinity();
+			double p_abs = 0;
+
+			ElementAssemblyValues vals;
+			Eigen::MatrixXd points, uv, normals, pressure_vals;
+			Eigen::VectorXd weights;
+			Eigen::VectorXi global_primitive_ids;
+			for (const auto &lb : patch.faces)
+			{
+				const int e = lb.element_id();
+				for (int i = 0; i < lb.size(); ++i)
+				{
+					if (!utils::BoundarySampler::boundary_quadrature(lb, resolution, mesh_, i, false, uv, points, normals, weights) || weights.size() == 0)
+						return PressureDistribution::Unknown;
+					vals.compute(e, mesh_.is_volume(), points, bases_[e], gbases_[e]);
+					global_primitive_ids.setConstant(weights.size(), lb.global_primitive_id(i));
+					problem_.pressure_bc(mesh_, global_primitive_ids, uv, vals.val, normals, t, pressure_vals);
+					if (pressure_vals.size() != weights.size() || !pressure_vals.allFinite())
+						return PressureDistribution::Unknown;
+					p_min = std::min(p_min, pressure_vals.minCoeff());
+					p_max = std::max(p_max, pressure_vals.maxCoeff());
+					p_abs = std::max(p_abs, pressure_vals.cwiseAbs().maxCoeff());
+				}
+			}
+
+			if (!std::isfinite(p_min))
+				return PressureDistribution::Unknown;
+			if (p_abs == 0)
+				return PressureDistribution::Zero;
+			return (p_max - p_min <= 1e-12 * p_abs) ? PressureDistribution::Uniform : PressureDistribution::NonUniform;
+		}
+
+		bool PressureAssembler::is_conservative(const PressurePatch &patch, const double t) const
+		{
+			const PressureDistribution distribution = pressure_distribution(patch, t);
+			if (distribution == PressureDistribution::Zero)
+				return true;
+			return distribution == PressureDistribution::Uniform
+				   && (patch.closure == PressureClosure::Closed || patch.closure == PressureClosure::FixedRim);
+		}
+
+		bool PressureAssembler::is_pressure_boundary_conservative(const double t) const
+		{
+			for (const PressurePatch &patch : pressure_boundary_patches_)
+				if (!is_conservative(patch, t))
 					return false;
+			return true;
+		}
 
+		namespace
+		{
+			std::string describe_patch(const PressurePatch &patch, const int index, const int count)
+			{
+				std::string ids;
+				for (const int id : patch.boundary_ids)
+					ids += (ids.empty() ? "" : ", ") + std::to_string(id);
+				return fmt::format("component {} of {} (surface ids {}; {} faces)", index + 1, count, ids, patch.faces.size());
+			}
+
+			std::string describe_closure(const PressurePatch &patch)
+			{
+				if (patch.closure == PressureClosure::Unknown)
+					return "its surface or basis connectivity could not be classified";
+				if (patch.n_nonmanifold_edges > 0)
+					return fmt::format("{} of its edges are shared by more than two loaded faces", patch.n_nonmanifold_edges);
+				return fmt::format("its rim ({} edges) has {} displacement DOFs that are not Dirichlet", patch.n_rim_edges, patch.n_free_rim_dofs);
+			}
+		} // namespace
+
+		bool PressureAssembler::report_nonconservative_pressure(const double t) const
+		{
+			if (nonconservative_reported_)
+				return false;
+
+			std::string reasons;
+			for (size_t c = 0; c < pressure_boundary_patches_.size(); ++c)
+			{
+				const PressurePatch &patch = pressure_boundary_patches_[c];
+				const PressureDistribution distribution = pressure_distribution(patch, t);
+				if (distribution == PressureDistribution::Zero)
+					continue;
+				const bool closed = patch.closure == PressureClosure::Closed || patch.closure == PressureClosure::FixedRim;
+				if (closed && distribution == PressureDistribution::Uniform)
+					continue;
+
+				std::string reason = closed ? "" : describe_closure(patch);
+				if (distribution == PressureDistribution::NonUniform || distribution == PressureDistribution::Unknown)
+				{
+					if (!reason.empty())
+						reason += ", and ";
+					reason += distribution == PressureDistribution::NonUniform ? "the sampled pressure is spatially varying" : "its pressure distribution could not be classified";
+				}
+				reasons += (reasons.empty() ? "" : "; ") + describe_patch(patch, c, pressure_boundary_patches_.size()) + ": " + reason;
+			}
+			if (reasons.empty())
+				return false;
+
+			logger().warn(
+				"Pressure boundary load may be nonconservative at t = {}: {}. The scalar pressure energy may not be a potential "
+				"of the applied follower force, and the pressure tangent may be unsymmetric. Reported once.",
+				t, reasons);
+			nonconservative_reported_ = true;
 			return true;
 		}
 
@@ -918,12 +1096,20 @@ namespace polyfem
 			for (const auto &v : local_pressure_cavity)
 				starting_volumes_[v.first] = compute_volume(Eigen::VectorXd(), v.second, resolution, 0, false);
 
-			if (!is_closed_or_boundary_fixed(local_pressure_boundary, dirichlet_nodes))
-				logger().error("Pressure boundary condition must be applied to a closed volume or have dirichlet fixed boundary.");
+			// Whether the pressure load has a potential also depends on the
+			// pressure at each time; report_nonconservative_pressure checks that.
+			pressure_boundary_patches_ = classify_patches(local_pressure_boundary, dirichlet_nodes);
 
-			for (const auto &b : local_pressure_cavity)
-				if (!is_closed_or_boundary_fixed(b.second, dirichlet_nodes))
-					logger().error("Pressure cavity boundary condition must be applied to a closed volume or have dirichlet fixed boundary.");
+			for (const auto &[id, cavity] : local_pressure_cavity)
+			{
+				const std::vector<PressurePatch> patches = classify_patches(cavity, dirichlet_nodes);
+				for (size_t c = 0; c < patches.size(); ++c)
+					if (patches[c].closure == PressureClosure::Open || patches[c].closure == PressureClosure::Unknown)
+						logger().warn(
+							"Pressure cavity {} has unverified closure in {}: {}. The cavity volume, "
+							"pressure and energy assume a closed surface.",
+							id, describe_patch(patches[c], c, patches.size()), describe_closure(patches[c]));
+			}
 
 			cavity_thermodynamics_ = std::make_unique<AdiabaticProcess>();
 			// cavity_thermodynamics_ = std::make_unique<IsothermalProcess>();
