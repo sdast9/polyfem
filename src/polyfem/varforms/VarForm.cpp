@@ -4,6 +4,7 @@
 
 #include <polyfem/io/Evaluator.hpp>
 #include <polyfem/io/OutputWriter.hpp>
+#include <polyfem/io/HoudiniMeasurements.hpp>
 #include <polyfem/varforms/VarFormUtils.hpp>
 
 #include <polyfem/basis/LagrangeBasis2d.hpp>
@@ -206,6 +207,7 @@ namespace polyfem::varform
 		time_callback = nullptr;
 		mesh_ = nullptr;
 		checkpoint_reader_.reset();
+		measurements_.reset();
 		per_space_point_tags_ = true;
 		output_index_offset_ = 0;
 	}
@@ -959,6 +961,10 @@ namespace polyfem::varform
 		continuation["time"]["time_steps"] = std::max(0, args["time"]["time_steps"].get<int>() - t);
 		continuation["time"].erase("tend");
 		continuation["input"]["checkpoint"]["path"] = "";
+		// The embedded record, never an external sibling, supplies a restart.
+		// Keep the continuation config consumable by older strict readers.
+		if (continuation.contains("provenance") && continuation["provenance"].is_object())
+			continuation["provenance"].erase("houdini_measurements_sha256");
 		io::CheckpointMetadata metadata;
 		metadata.formulation = name();
 		metadata.step = t;
@@ -974,6 +980,8 @@ namespace polyfem::varform
 		if (time_integrator)
 			time_integrator->serialize_checkpoint(writer, "/checkpoint/state/primary_integrator");
 		writer.embed_resources(resources_);
+		if (measurements_)
+			measurements_->embed(writer);
 		writer.finalize();
 	}
 
@@ -1169,6 +1177,8 @@ namespace polyfem::varform
 						for (const auto &write : writes)
 							write();
 					vtm->save(vtm_path);
+					if (measurements_ && opts.volume)
+						measurements_->record_frame(global_t, pvd_path, vtm_path, opts.file_extension());
 					if (!pvd_path.empty())
 						output_geometry_.save_pvd(pvd_path, [step_name](int i) { return fmt::format(step_name + "{:d}.vtm", i); }, global_t, frame0_time, dt, skip_frame);
 				};
@@ -1181,10 +1191,18 @@ namespace polyfem::varform
 
 		const int global_t = output_file_index(t);
 		const std::string step_name = args["output"]["advanced"]["timestep_prefix"];
-		vtm.save(resolve_output_path(fmt::format(step_name + "{:d}.vtm", global_t)));
+		const auto vtm_path = resolve_output_path(fmt::format(step_name + "{:d}.vtm", global_t));
+		const auto pvd_path = resolve_output_path(args["output"]["paraview"]["file_name"]);
+		vtm.save(vtm_path);
+		if (measurements_)
+		{
+			const auto opts = export_options(output_space());
+			if (opts.volume)
+				measurements_->record_frame(global_t, pvd_path, vtm_path, opts.file_extension());
+		}
 
 		output_geometry_.save_pvd(
-			resolve_output_path(args["output"]["paraview"]["file_name"]),
+			pvd_path,
 			[step_name](int i) { return fmt::format(step_name + "{:d}.vtm", i); },
 			global_t, frame0_time, dt, args["output"]["paraview"]["skip_frame"].get<int>());
 	}

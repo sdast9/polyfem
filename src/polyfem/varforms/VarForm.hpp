@@ -34,7 +34,8 @@ namespace polyfem
 	namespace io
 	{
 		class OutputWriter;
-	}
+		class HoudiniMeasurements;
+	} // namespace io
 	namespace time_integrator
 	{
 		class BDF;
@@ -121,6 +122,7 @@ namespace polyfem
 
 			/// @brief RB-12: the run manifest this formulation appends its model
 			///        description and step history to (nullptr: no manifest).
+			void set_houdini_measurements(std::shared_ptr<io::HoudiniMeasurements> measurements) { measurements_ = std::move(measurements); }
 			void set_run_manifest(std::shared_ptr<io::RunManifest> manifest) { run_manifest_ = std::move(manifest); }
 			const std::shared_ptr<io::RunManifest> &run_manifest() const { return run_manifest_; }
 
@@ -317,6 +319,7 @@ namespace polyfem
 			std::function<void(int, int, double, double)> time_callback;
 
 			std::shared_ptr<io::RunManifest> run_manifest_;
+			std::shared_ptr<io::HoudiniMeasurements> measurements_;
 
 			mutable io::OutGeometryData output_geometry_;
 			mutable bool output_sampler_initialized_ = false;

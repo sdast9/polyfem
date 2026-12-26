@@ -361,6 +361,10 @@ namespace polyfem
 		}
 
 		args = jse.inject_defaults(args_in, rules);
+		// JSE needs a default for optional fields. Preserve the pre-existing
+		// effective input and producer record when the caller did not opt in.
+		if (args["provenance"].is_object() && !args_in.contains("/provenance/houdini_measurements_sha256"_json_pointer))
+			args["provenance"].erase("houdini_measurements_sha256");
 
 		expand_bc_sidecars(
 			args, jse::embed::polyfem_dirichlet_spec::polyfem_dirichlet::spec(), *resources_);

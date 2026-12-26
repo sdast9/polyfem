@@ -139,6 +139,11 @@ if(Python3_Interpreter_FOUND AND TARGET PolyFEM_bin)
             --binary "$<TARGET_FILE:PolyFEM_bin>")
   set_tests_properties(nonlinear_transient_oracles PROPERTIES LABELS "cli;nonlinear_transient_oracles" TIMEOUT 120)
 
+  add_test(NAME houdini_measurements
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_houdini_measurements.py"
+            --binary "$<TARGET_FILE:PolyFEM_bin>")
+  set_tests_properties(houdini_measurements PROPERTIES LABELS "cli;houdini_measurements" TIMEOUT 180)
+
   add_test(NAME pressure_oracles
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_pressure_oracles.py"
             --binary "$<TARGET_FILE:PolyFEM_bin>")

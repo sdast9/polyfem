@@ -63,6 +63,9 @@ namespace polyfem::io
 		///        exist (law, coefficient identity, gap convention, fallbacks).
 		void record_model(const json &model);
 
+		/// @brief Link the optional output-local measurement record at completion.
+		void record_houdini_readback(const std::string &digest);
+
 		/// @brief Append one step's attempt record (NonlinearElasticVarForm
 		///        writes it at the same boundary as the RB-04 endpoint record,
 		///        for every outcome).

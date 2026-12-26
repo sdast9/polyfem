@@ -16,6 +16,7 @@
 #include <polyfem/io/ResourceIO.hpp>
 #include <polyfem/io/InputLoader.hpp>
 #include <polyfem/io/Checkpoint.hpp>
+#include <polyfem/io/HoudiniMeasurements.hpp>
 
 #include <ipc/broad_phase/broad_phase.hpp>
 #include <ipc/utils/logger.hpp>
@@ -64,7 +65,7 @@ int optimization_simulation(const CLI::App &command_line,
 							json &opt_args);
 #endif
 
-int run_forward_simulation(State &state);
+int run_forward_simulation(State &state, const std::shared_ptr<io::HoudiniMeasurements> &measurements);
 
 int forward_simulation_with_varform_state(const io::ResourceIO &resources,
 										  const std::string &source_file,
@@ -75,7 +76,7 @@ int forward_simulation_with_varform_state(const io::ResourceIO &resources,
 	state.default_manifest = "run-manifest.json";
 	state.manifest_input_file = source_file;
 	state.init(in_args, resources, is_strict);
-	return run_forward_simulation(state);
+	return run_forward_simulation(state, io::HoudiniMeasurements::from_input(state.args, source_file));
 }
 
 int forward_simulation_with_varform_state(const io::CheckpointReader &checkpoint,
@@ -87,11 +88,12 @@ int forward_simulation_with_varform_state(const io::CheckpointReader &checkpoint
 	state.default_manifest = "run-manifest.json";
 	state.manifest_input_file = source_file;
 	state.init(in_args, checkpoint, is_strict);
-	return run_forward_simulation(state);
+	return run_forward_simulation(state, io::HoudiniMeasurements::from_checkpoint(checkpoint));
 }
 
-int run_forward_simulation(State &state)
+int run_forward_simulation(State &state, const std::shared_ptr<io::HoudiniMeasurements> &measurements)
 {
+	state.variational_formulation->set_houdini_measurements(measurements);
 	state.load_mesh();
 
 	Eigen::MatrixXd sol;
@@ -104,6 +106,9 @@ int run_forward_simulation(State &state)
 
 	state.variational_formulation->save_json(sol);
 	state.variational_formulation->export_data(sol);
+
+	if (measurements && state.run_manifest)
+		measurements->publish(*state.run_manifest);
 
 	if (state.run_manifest)
 		state.run_manifest->finalize("completed", ExitStatus::Success, "");

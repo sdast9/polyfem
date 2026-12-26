@@ -493,6 +493,11 @@ namespace polyfem::io
 		write();
 	}
 
+	void RunManifest::record_houdini_readback(const std::string &digest)
+	{
+		manifest_["houdini_readback"] = {{"file", "houdini-readback.json"}, {"sha256", digest}};
+	}
+
 	void RunManifest::record_step(const json &step)
 	{
 		manifest_["steps"].push_back(step);

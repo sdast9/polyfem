@@ -35,10 +35,11 @@
             "asset",
             "asset_version",
             "asset_sha256",
+            "houdini_measurements_sha256",
             "scene",
             "exported_at"
         ],
-        "doc": "Who produced this input (RB-12): copied verbatim into the run manifest's `producer` record and otherwise ignored by the solver. The Houdini asset fills it with its definition and hash."
+        "doc": "Who produced this input (RB-12): copied into the run manifest's `producer` record. The optional Houdini measurement digest also enables checkpoint metadata for the CLI. The Houdini asset fills it with its definition and hash."
     },
     {
         "pointer": "/provenance/producer",
@@ -69,6 +70,12 @@
         "default": "",
         "type": "string",
         "doc": "SHA-256 of the asset definition file, so the exact exporter can be identified."
+    },
+    {
+        "pointer": "/provenance/houdini_measurements_sha256",
+        "default": "",
+        "type": "string",
+        "doc": "Optional SHA-256 of the hda_measurements.json file next to a Houdini CLI input. Preserve matching named sets and playback mapping in checkpoints and identify written frames for Read PVD. Missing metadata never supplies a boundary condition."
     },
     {
         "pointer": "/provenance/scene",

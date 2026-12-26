@@ -3,6 +3,8 @@ set(SOURCES
 	DiagnosticSchemas.hpp
 	Checkpoint.cpp
 	Checkpoint.hpp
+	HoudiniMeasurements.cpp
+	HoudiniMeasurements.hpp
 	ForkCheckpoint.hpp
 	HDF5RowChunks.hpp
 	Evaluator.cpp
