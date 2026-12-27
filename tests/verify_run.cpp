@@ -1,6 +1,8 @@
 ////////////////////////////////////////////////////////////////////////////////
 #include <catch2/catch_test_macros.hpp>
 
+#include "VarFormTestAccess.hpp"
+
 #include <h5pp/h5pp.h>
 
 #include "polyfem/io/Checkpoint.hpp"
@@ -13,6 +15,7 @@
 #include <polyfem/Common.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -71,7 +74,45 @@ void solve_initialized_state(State &state, Eigen::MatrixXd &solution)
 	state.solve(solution);
 }
 
-AuthenticateResult run_varform_state(json &args, json &out, const io::ResourceIO &resources)
+// In the nearly symmetric two-cube problem the active contact path is
+// sensitive to roundoff. Check the reported maximum on this very solution
+// using only nodal differences in physical space. This is additional to
+// the fixture comparisons, and independent of all shape derivatives.
+void check_contact_p1_gradient(const varform::VarForm &form, const Eigen::MatrixXd &sol, const double reported)
+{
+	const auto fields = test::VarFormTestAccess::debug_data(form);
+	REQUIRE(fields.bases != nullptr);
+	REQUIRE_FALSE(fields.bases->empty());
+	REQUIRE(sol.cols() == 1);
+	double largest = 0.;
+	for (const auto &element : *fields.bases)
+	{
+		REQUIRE(element.bases.size() == 4);
+		Eigen::Matrix<double, 4, 3> X, U;
+		for (int j = 0; j < 4; ++j)
+		{
+			const auto &b = element.bases[j];
+			REQUIRE(b.global().size() == 1);
+			const auto &g = b.global().front();
+			REQUIRE(g.val == 1.);
+			REQUIRE(g.index >= 0);
+			REQUIRE(3 * g.index + 2 < sol.rows());
+			X.row(j) = g.node;
+			U.row(j) = sol.block<3, 1>(3 * g.index, 0).transpose();
+		}
+		const Eigen::Matrix3d edges = X.bottomRows<3>().rowwise() - X.row(0);
+		const Eigen::Matrix3d changes = U.bottomRows<3>().rowwise() - U.row(0);
+		const auto factor = edges.fullPivLu();
+		REQUIRE(factor.isInvertible());
+		const Eigen::Matrix3d gradient = factor.solve(changes);
+		REQUIRE(gradient.allFinite());
+		largest = std::max(largest, gradient.norm());
+	}
+	spdlog::info("Two-cube P1 gradient from nodal differences: {:.17g}, reported: {:.17g}, tetrahedra: {}", largest, reported, fields.bases->size());
+	CHECK(std::abs(largest - reported) <= 1e-11 * std::max(1., largest));
+}
+
+AuthenticateResult run_varform_state(json &args, json &out, const io::ResourceIO &resources, const bool check_two_cubes)
 {
 	State state;
 	args["/output/log/level"_json_pointer] = "error";
@@ -94,6 +135,8 @@ AuthenticateResult run_varform_state(json &args, json &out, const io::ResourceIO
 	}
 
 	const io::OutStatsData stats = state.variational_formulation->compute_errors(sol);
+	if (check_two_cubes)
+		check_contact_p1_gradient(*state.variational_formulation, sol, stats.grad_max_err);
 
 	state.variational_formulation->save_json(sol);
 	state.variational_formulation->export_data(sol);
@@ -181,7 +224,8 @@ AuthenticateResult authenticate_input(
 	}
 
 	json out = json({});
-	const AuthenticateResult run_result = run_varform_state(args, out, resources);
+	const bool check_two_cubes = input_name.find("/contact/examples/3D/unit-tests/2-cubes.json") != std::string::npos;
+	const AuthenticateResult run_result = run_varform_state(args, out, resources, check_two_cubes);
 	if (run_result != SUCCESS)
 		return run_result;
 
