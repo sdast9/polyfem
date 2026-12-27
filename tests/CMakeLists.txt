@@ -134,10 +134,18 @@ if(Python3_Interpreter_FOUND AND TARGET PolyFEM_bin)
             --binary "$<TARGET_FILE:PolyFEM_bin>")
   set_tests_properties(simulation_oracles PROPERTIES LABELS "cli;simulation_oracles" TIMEOUT 180)
 
+  # In Debug, running all six cases and their checkpoint continuations in
+  # sequence can exceed 120 seconds. Keep the same timeout for each group.
   add_test(NAME nonlinear_transient_oracles
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_nonlinear_transient_oracles.py"
-            --binary "$<TARGET_FILE:PolyFEM_bin>")
-  set_tests_properties(nonlinear_transient_oracles PROPERTIES LABELS "cli;nonlinear_transient_oracles" TIMEOUT 120)
+            --binary "$<TARGET_FILE:PolyFEM_bin>"
+            --case consistent_nodal_async --case lumped_traction_sync --case active_contact_restart)
+  add_test(NAME nonlinear_transient_oracles_friction
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_nonlinear_transient_oracles.py"
+            --binary "$<TARGET_FILE:PolyFEM_bin>"
+            --case lagging_stop_reason --case sliding_nodal_async --case sliding_surface_sync)
+  set_tests_properties(nonlinear_transient_oracles nonlinear_transient_oracles_friction
+    PROPERTIES LABELS "cli;nonlinear_transient_oracles" TIMEOUT 120)
 
   add_test(NAME houdini_measurements
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_houdini_measurements.py"
