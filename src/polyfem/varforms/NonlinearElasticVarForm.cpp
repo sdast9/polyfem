@@ -99,7 +99,7 @@ namespace polyfem::varform
 				if (info.contains("info") && info["info"].is_object())
 				{
 					const json &detail = info["info"];
-					for (const char *key : {"iterations", "status", "outcome", "termination_reason", "restarts", "unchanged_restarts", "gradNorm", "energy"})
+					for (const char *key : {"iterations", "status", "outcome", "termination_reason", "directional_derivative", "restarts", "unchanged_restarts", "gradNorm", "energy"})
 						if (detail.contains(key))
 							entry[key] = detail[key];
 					// RB-07: what each AL pass left behind -- the BC residual
@@ -118,7 +118,7 @@ namespace polyfem::varform
 			}
 			json compact_termination = json::object();
 			if (termination.is_object())
-				for (const char *key : {"outcome", "termination_reason", "restarts", "unchanged_restarts", "iterations", "status", "exception", "unavailable_reason"})
+				for (const char *key : {"outcome", "termination_reason", "directional_derivative", "restarts", "unchanged_restarts", "iterations", "status", "exception", "unavailable_reason"})
 					if (termination.contains(key))
 						compact_termination[key] = termination[key];
 			// RB-07: an AL stage that ended under its budget leaves its reason
@@ -2897,7 +2897,7 @@ namespace polyfem::varform
 				nl_problem.normalize_forms();
 				nl_solver->minimize(nl_problem, tmp_sol);
 				diagnostic_termination = nl_solver->info();
-				diagnostic_termination["termination_reason"] = polysolve::nonlinear::status_message(nl_solver->status());
+				record_nonlinear_stop(*nl_solver, diagnostic_termination);
 				nl_problem.finish();
 				prev_sol = sol;
 				sol = nl_problem.reduced_to_full(tmp_sol);
@@ -2906,7 +2906,7 @@ namespace polyfem::varform
 					{{"type", "rc"},
 					 {"t", step},
 					 {"lag_i", lag_i},
-					 {"info", nl_solver->info()}});
+					 {"info", diagnostic_termination}});
 				save_subsolve(stats.solver_info.size(), step, sol);
 			}
 			diagnostic_phase = "returned_endpoint";

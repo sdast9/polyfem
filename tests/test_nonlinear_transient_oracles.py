@@ -5,7 +5,7 @@ import sys
 
 from test_simulation_oracles import (
     A, BODY_A, DT, FIELD_TOLERANCES, SPLIT, STEPS, Tet, check_tet, check_timeline,
-    dynamic_reference, isotropic, read_fields, require, run_suite, scene,
+    dynamic_reference, isotropic, read_fields, read_json, require, run_suite, scene,
 )
 
 
@@ -245,11 +245,43 @@ def sliding_restart(case, solver, nodal, asynchronous):
                     case.compare(f'{tag}.wall', total, (-friction[i], 0, 0), 2e-7)
 
 
+def lagging_stop_reason(case, solver):
+    # Keep the apex free in x and z. A small friction coefficient and a
+    # load that changes the normal gap leave a small but nonzero correction
+    # when the lag is refreshed. This probes the reason, not equilibrium.
+    tet = AxialTet(BODY_A)
+    config = scene([tet], [isotropic(A)], nodal=[(tet, 40)])
+    bc = config['boundary_conditions']
+    bc['dirichlet_boundary'][1]['dimension'] = [False, True, False]
+    bc['nodal_neumann_boundary'][0]['value'] = [40, 0, -60]
+    bc['obstacle_displacements'] = [{'id': OBSTACLE_ID, 'value': [0, 0, 0]}]
+    config['contact'] = {'enabled': True, 'dhat': SUPPORT, 'epsv': 0.001, 'friction_coefficient': 1e-4}
+    config['solver']['contact'] = {'barrier_stiffness': CONTACT_STIFFNESS, 'friction_iterations': 8,
+                                   'friction_convergence_tol': 1e-10}
+    config['solver']['nonlinear'] = {'norm_type': 'Euclidean', 'grad_norm_tol': 1e-12,
+                                     'first_grad_norm_tol': 1e-12,
+                                     'advanced': {'derivative_along_delta_x_tol': 1e-10}}
+    config['time'] = {'dt': DT, 'time_steps': 1, 'integrator': 'ImplicitEuler'}
+    out = solver.solve(case.folder / 'run', [tet, ContactPlane()], config)
+    step, = read_json(out / 'run-manifest.json')['steps']
+    last = step['subsolves'][-1]
+    require(last.get('lag_i', 0) >= 1, last)
+    # PolySolve scales the slope tolerance by the force density times
+    # the fourth power of the undeformed bounding box diagonal.
+    threshold = 1e-10 * 10000 * math.sqrt(3)**4
+    for record in (step['termination'], last):
+        require(record.get('termination_reason') == 'Configured directional-derivative tolerance reached', record)
+        require(-threshold < record['directional_derivative'] < 0, record)
+    case.compare('logged final slope', (last['directional_derivative'],),
+                 (step['termination']['directional_derivative'],), 0)
+
+
 if __name__ == '__main__':
     sys.exit(run_suite({
         'consistent_nodal_async': lambda c, s: nonlinear_transient(c, s, False, True, True),
         'lumped_traction_sync': lambda c, s: nonlinear_transient(c, s, True, False, False),
         'active_contact_restart': active_contact_restart,
+        'lagging_stop_reason': lagging_stop_reason,
         'sliding_nodal_async': lambda c, s: sliding_restart(c, s, True, True),
         'sliding_surface_sync': lambda c, s: sliding_restart(c, s, False, False),
     }, __doc__))

@@ -10,6 +10,30 @@
 
 namespace polyfem::solver
 {
+	bool record_nonlinear_stop(const polysolve::nonlinear::Solver &solver, json &info)
+	{
+		const auto status = solver.status();
+		// PolySolve also uses NotDescentDirection for its configured
+		// negative slope tolerance. A genuinely non-descending Newton
+		// direction throws; distinguish the finite negative case.
+		// The slope is a Newton decrement only for a direction that
+		// solves with the Hessian: for L-BFGS, BFGS, ADAM or gradient
+		// descent it is met far from the minimizer (5-100 % solution
+		// error measured, docs/qn-contact-investigation-20260922.md).
+		// PolySolve no longer stops those strategies on it; this
+		// keeps the contract explicit on this side as well.
+		const double slope = solver.current_criteria().xDeltaDotGrad;
+		const bool slope_tolerance = status == polysolve::nonlinear::Status::NotDescentDirection
+									 && solver.stop_criteria().xDeltaDotGrad < 0
+									 && std::isfinite(slope) && slope < 0
+									 && solver.direction_solves_with_hessian();
+		info["termination_reason"] = slope_tolerance
+										 ? "Configured directional-derivative tolerance reached"
+										 : polysolve::nonlinear::status_message(status);
+		info["directional_derivative"] = slope;
+		return slope_tolerance;
+	}
+
 	StallRestartOptions StallRestartOptions::from_json(const json &restart)
 	{
 		StallRestartOptions opts;
@@ -329,30 +353,13 @@ namespace polyfem::solver
 				// gradient-only requirement (especially in the AL phase).
 				using polysolve::nonlinear::Status;
 				const auto status = nl_solver->status();
-				// PolySolve also uses NotDescentDirection for its configured
-				// negative slope tolerance. A genuinely non-descending Newton
-				// direction throws above; distinguish the finite negative case.
-				// The slope is a Newton decrement only for a direction that
-				// solves with the Hessian: for L-BFGS, BFGS, ADAM or gradient
-				// descent it is met far from the minimizer (5-100 % solution
-				// error measured, docs/qn-contact-investigation-20260922.md).
-				// PolySolve no longer stops those strategies on it; this
-				// keeps the contract explicit on this side as well.
-				const double slope = nl_solver->current_criteria().xDeltaDotGrad;
-				const bool slope_tolerance = status == Status::NotDescentDirection
-											 && nl_solver->stop_criteria().xDeltaDotGrad < 0
-											 && std::isfinite(slope) && slope < 0
-											 && nl_solver->direction_solves_with_hessian();
+				solve_info_ = nl_solver->info();
+				const bool slope_tolerance = record_nonlinear_stop(*nl_solver, solve_info_);
 				const bool converged = slope_tolerance || status == Status::GradNormTolerance
 									   || status == Status::RelGradNormTolerance
 									   || (nl_solver->allow_non_grad_convergence
 										   && polysolve::nonlinear::is_converged_status(status));
-				solve_info_ = nl_solver->info();
 				solve_info_["outcome"] = converged ? "converged" : "interrupted";
-				solve_info_["termination_reason"] = slope_tolerance
-														? "Configured directional-derivative tolerance reached"
-														: polysolve::nonlinear::status_message(status);
-				solve_info_["directional_derivative"] = slope;
 				solve_info_["restarts"] = restarts;
 				solve_info_["unchanged_restarts"] = unchanged_restarts;
 				record_alpha_basis();

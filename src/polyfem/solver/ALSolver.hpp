@@ -18,6 +18,10 @@
 
 namespace polyfem::solver
 {
+	/// Record a normally returned subsolve's termination reason and slope.
+	/// Returns true precisely for the Hessian direction tolerance stop.
+	bool record_nonlinear_stop(const polysolve::nonlinear::Solver &solver, json &info);
+
 	/// @brief Options for detecting line-search stalls and restarting the
 	///        nonlinear solve with retuned barrier stiffness.
 	struct StallRestartOptions
