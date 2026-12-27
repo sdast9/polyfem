@@ -48,6 +48,10 @@ namespace polyfem::solver
 
 		std::string name() const override { return "friction"; }
 
+		/// Physical friction force at a saved velocity, using the existing
+		/// lagged normal forces and tangent planes. Does not advance history.
+		Eigen::VectorXd force_at_output_velocity(const Eigen::VectorXd &velocity) const;
+
 	protected:
 		/// @brief Compute the value of the form
 		/// @param x Current solution
@@ -138,6 +142,8 @@ namespace polyfem::solver
 		void restore_state(const FormState &state, const Eigen::VectorXd &x) override;
 
 	private:
+		Eigen::VectorXd friction_gradient(const Eigen::MatrixXd &surface_velocities) const;
+
 		/// Reference to the collision mesh
 		const ipc::CollisionMesh &collision_mesh_;
 

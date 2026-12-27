@@ -23,6 +23,7 @@
 
 #include <polyfem/solver/forms/BodyForm.hpp>
 #include <polyfem/solver/forms/ContactForm.hpp>
+#include <polyfem/solver/forms/FrictionForm.hpp>
 #include <polyfem/solver/forms/PressureForm.hpp>
 
 #include <polyfem/time_integrator/ImplicitTimeIntegrator.hpp>
@@ -507,6 +508,19 @@ namespace polyfem::varform
 
 		if (const auto *pressure = dynamic_cast<const solver::PressureForm *>(form))
 			return pressure->force_at_output_time(time, solution);
+
+		if (time_integrator && output_time_phase_ != OutputTimePhase::CurrentStepBeforeAdvance)
+		{
+			// The history already ends at the saved configuration. Treating it
+			// as a trial displacement computes the velocity of the next step
+			// (zero for implicit Euler), losing slip at the restart frame.
+			if (const auto *friction = dynamic_cast<const solver::FrictionForm *>(form))
+			{
+				if (time_integrator->steps() == 0 || time_integrator->x_prev().size() != solution.size())
+					return Eigen::VectorXd::Zero(solution.size());
+				return friction->force_at_output_velocity(time_integrator->v_prev());
+			}
+		}
 
 		if (output_time_phase_ == OutputTimePhase::InitialHistoryHead)
 		{

@@ -184,9 +184,72 @@ def active_contact_restart(case, solver):
             case.compare(f'continuation.{name}', row['actual'], prior['actual'], row['atol'])
 
 
+class SlidingTet(AxialTet):
+    def clamps(self):
+        tag = 10 * self.body_id
+        return [{'id': tag + 1, 'value': [0, 0, 0]},
+                {'id': tag + 2, 'value': [0, 0, 0], 'dimension': [False, True, True]}]
+
+
+def sliding_restart(case, solver, nodal, asynchronous):
+    """Slip at the checkpoint, hold the next step and then reverse."""
+    tet = SlidingTet(BODY_A)
+    times = [i * DT for i in range(STEPS + 1)]
+    displacement = [0, 1 / 256, 2 / 256, 2 / 256, 1 / 256, -1 / 256]
+    velocity = [0] + [(b - a) / DT for a, b in zip(displacement, displacement[1:])]
+    acceleration = [0] + [(b - a) / DT for a, b in zip(velocity, velocity[1:])]
+    # Only the apex interacts with the plane. The normal gap is fixed and
+    # every nonzero speed exceeds epsv. The tangential stiffness is mu V.
+    s, h = GAP**2, SUPPORT**2
+    normal = 2 * CONTACT_STIFFNESS * GAP * (2 * (s - h) * math.log(s / h) + (s - h)**2 / s)
+    coefficient = 0.2
+    friction = [-math.copysign(coefficient * normal, v) if v else 0 for v in velocity]
+    loads = [2 * a + 2000 * u - f for a, u, f in zip(acceleration, displacement, friction)]
+    require(abs(friction[SPLIT]) > 1 and friction[SPLIT + 1] == 0, friction)
+
+    config = scene([tet], [isotropic(A)], nodal=[(tet, 1)])
+    config['contact'] = {'enabled': True, 'dhat': SUPPORT, 'epsv': 0.001, 'friction_coefficient': coefficient}
+    config['solver']['contact'] = {'barrier_stiffness': CONTACT_STIFFNESS, 'friction_iterations': 10,
+                                   'friction_convergence_tol': 1e-9}
+    config['solver']['nonlinear'] = {'norm_type': 'Euclidean', 'grad_norm_tol': 1e-11,
+                                     'first_grad_norm_tol': 1e-12}
+    config['time'] = {'dt': DT, 'time_steps': STEPS, 'integrator': 'ImplicitEuler'}
+    load = config['boundary_conditions']['nodal_neumann_boundary'][0]
+    load['interpolation'] = [{'type': 'piecewise_linear', 'points': times, 'extend': 'constant', 'values': loads}]
+    config['boundary_conditions']['obstacle_displacements'] = [{'id': OBSTACLE_ID, 'value': [0, 0, 0]}]
+    config['output']['paraview']['async'] = asynchronous
+    config['output']['paraview']['options'].update(forces=nodal, contact_forces=True, friction_forces=True)
+    config['output']['checkpoint'] = {'path': 'state_{:d}.hdf5'}
+    full = solver.solve(case.folder / 'run', [tet, ContactPlane()], config)
+    resumed = solver.solve(case.folder / 'resume', checkpoint=full / f'state_{SPLIT}.hdf5')
+    for label, output, first in (('continuous', full, 0), ('resumed', resumed, SPLIT)):
+        for i in range(first, STEPS + 1):
+            for domain, suffix in (('volume', ''), ('surface', '_surf_contact')):
+                names = ['friction_forces', 'contact_forces'] if nodal or suffix else []
+                if not suffix:
+                    names += ['velocity', 'solution']
+                arrays = read_fields(output / f'step_{i}{suffix}.vtu', names)
+                tag = f'{label}.step{i}.{domain}'
+                rows = [j for j, p in enumerate(arrays['points']) if math.dist(p, tet.points[3]) <= 1e-9]
+                require(len(rows) == 1, (tag, rows))
+                j = rows[0]
+                if not suffix:
+                    case.compare(f'{tag}.motion', arrays['solution'][j], (displacement[i], 0, 0), 2e-8)
+                    case.compare(f'{tag}.velocity', arrays['velocity'][j], (velocity[i], 0, 0), 2e-7)
+                if nodal or suffix:
+                    case.compare(f'{tag}.normal', arrays['contact_forces'][j], (0, 0, normal), 2e-7)
+                    case.compare(f'{tag}.friction', arrays['friction_forces'][j], (friction[i], 0, 0), 2e-7)
+                    wall = [k for k, p in enumerate(arrays['points']) if abs(p[2]) < 1e-9]
+                    require(len(wall) == 3, (tag, wall))
+                    total = tuple(sum(arrays['friction_forces'][k][d] for k in wall) for d in range(3))
+                    case.compare(f'{tag}.wall', total, (-friction[i], 0, 0), 2e-7)
+
+
 if __name__ == '__main__':
     sys.exit(run_suite({
         'consistent_nodal_async': lambda c, s: nonlinear_transient(c, s, False, True, True),
         'lumped_traction_sync': lambda c, s: nonlinear_transient(c, s, True, False, False),
         'active_contact_restart': active_contact_restart,
+        'sliding_nodal_async': lambda c, s: sliding_restart(c, s, True, True),
+        'sliding_surface_sync': lambda c, s: sliding_restart(c, s, False, False),
     }, __doc__))

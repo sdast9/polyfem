@@ -102,9 +102,20 @@ namespace polyfem::solver
 
 	void FrictionForm::first_derivative_unweighted(const Eigen::VectorXd &x, Eigen::VectorXd &gradv) const
 	{
+		gradv = friction_gradient(compute_surface_velocities(x));
+	}
+
+	Eigen::VectorXd FrictionForm::friction_gradient(const Eigen::MatrixXd &surface_velocities) const
+	{
 		const Eigen::VectorXd grad_friction = friction_potential_.gradient(
-			friction_collision_set_, collision_mesh_, compute_surface_velocities(x));
-		gradv = trim_scale() * collision_mesh_.to_full_dof(grad_friction);
+			friction_collision_set_, collision_mesh_, surface_velocities);
+		return trim_scale() * collision_mesh_.to_full_dof(grad_friction);
+	}
+
+	Eigen::VectorXd FrictionForm::force_at_output_velocity(const Eigen::VectorXd &velocity) const
+	{
+		const Eigen::MatrixXd surface_velocities = collision_mesh_.map_displacements(utils::unflatten(velocity, collision_mesh_.dim()));
+		return -friction_gradient(surface_velocities);
 	}
 
 	void FrictionForm::second_derivative_unweighted(const Eigen::VectorXd &x, StiffnessMatrix &hessian) const

@@ -746,12 +746,10 @@ namespace polyfem::varform
 			if (!form || !form->enabled() || sample.points.rows() != collision_mesh_.rest_positions().rows())
 				return;
 
-			Eigen::VectorXd force;
-			form->first_derivative(solution.col(0), force);
-			const double acceleration_scaling =
-				solve_data_.time_integrator ? solve_data_.time_integrator->acceleration_scaling() : 1;
-			force *= -1.0 / acceleration_scaling;
-			append_collision_dof_field(name, force);
+			// Contact-only output must use the same saved phase as nodal forces.
+			const auto *integrator = solve_data_.time_integrator.get();
+			const double scaling = integrator ? integrator->acceleration_scaling() : 1;
+			append_collision_dof_field(name, nodal_output_force(form->name(), form.get(), integrator, solution.col(0), sample.time, scaling));
 		};
 
 		if (paraview_options["forces"] && !problem->is_scalar())
