@@ -70,7 +70,7 @@ namespace polyfem::test::pressure
 						lo.y() + (hi.y() - lo.y()) * j / n[1],
 						lo.z() + (hi.z() - lo.z()) * k / n[2]);
 
-		const std::array orders{std::array{0, 1, 2}, std::array{0, 2, 1}, std::array{1, 0, 2}, std::array{1, 2, 0}, std::array{2, 0, 1}, std::array{2, 1, 0}};
+		const std::array<std::array<int, 3>, 6> orders{{{{0, 1, 2}}, {{0, 2, 1}}, {{1, 0, 2}}, {{1, 2, 0}}, {{2, 0, 1}}, {{2, 1, 0}}}};
 		std::vector<std::array<int, 4>> tets;
 		for (int k = 0; k < n[2]; ++k)
 			for (int j = 0; j < n[1]; ++j)
@@ -208,7 +208,7 @@ namespace polyfem::test::pressure
 							dNdxi[a] = (4 * L[a] - 1) * dLdxi[a];
 							dNdeta[a] = (4 * L[a] - 1) * dLdeta[a];
 						}
-						const std::array edges{std::array{0, 1}, std::array{1, 2}, std::array{2, 0}};
+						const std::array<std::array<int, 2>, 3> edges{{{{0, 1}}, {{1, 2}}, {{2, 0}}}};
 						for (int k = 0; k < 3; ++k)
 						{
 							const int a = edges[k][0], b = edges[k][1];
