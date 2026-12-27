@@ -3082,6 +3082,9 @@ namespace polyfem::solver
 		if (!version_1 && (s.size() != restart_scalar_count || s(0) != restart_state_version))
 			log_and_throw_error("Restart state {}: contact_si_scalars has {} entries (version {}), expected {} (version {}) or 23 (version 1)", path, s.size(), s.size() > 0 ? s(0) : -1.0, restart_scalar_count, restart_state_version);
 		ContactForm::deserialize_checkpoint(reader, group, x);
+		// Semi-implicit contact uses its own coefficients. Discard the unused
+		// classic adaptive cap, which could be uninitialized in old checkpoints.
+		max_barrier_stiffness_ = 0.0;
 
 		const Eigen::MatrixXd cache = read_checkpoint_rows(reader, group, "contact_si_kappa_cache", io::checked_checkpoint_integer<size_t>(s(1), "contact cache count"), 6);
 		const Eigen::MatrixXd prev_cache = read_checkpoint_rows(reader, group, "contact_si_prev_kappa_cache", io::checked_checkpoint_integer<size_t>(s(2), "contact cache count"), 6);

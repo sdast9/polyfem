@@ -206,10 +206,25 @@ TEST_CASE("checkpoint preserves contact and AL continuation", "[.][restart]")
 			 {"al_multipliers_0", "/checkpoint/state/fork/al/multipliers_0"},
 			 {"contact_scalars", "/checkpoint/state/fork/contact/contact_scalars"}})
 	{
+		CAPTURE(pair.first);
 		Eigen::MatrixXd value;
 		REQUIRE(io::read_matrix(diagnostic_path, pair.first, value));
 		REQUIRE(value.size() > 0);
-		CHECK(value.isApprox(checkpoint.read_matrix(pair.second), 0));
+		const Eigen::MatrixXd saved = checkpoint.read_matrix(pair.second);
+		CHECK(value.allFinite());
+		CHECK(saved.allFinite());
+		if (pair.first == "contact_scalars")
+		{
+			REQUIRE(value.size() == 3);
+			REQUIRE(saved.size() == 3);
+			CAPTURE(value(0), value(1), value(2), saved(0), saved(1), saved(2));
+			if (semi_implicit)
+			{
+				CHECK(value(1) == 0);
+				CHECK(saved(1) == 0);
+			}
+		}
+		CHECK(value.isApprox(saved, 0));
 	}
 	if (semi_implicit)
 	{

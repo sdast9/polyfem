@@ -70,6 +70,7 @@ namespace polyfem::solver
 		  dhat_(dhat),
 		  use_adaptive_barrier_stiffness_(use_adaptive_barrier_stiffness),
 		  barrier_stiffness_(1.0),
+		  max_barrier_stiffness_(0.0), // Captured even when no adaptive cap is computed.
 		  dhat_epsilon_scale_(dhat_epsilon_scale),
 		  avg_mass_(avg_mass),
 		  is_time_dependent_(is_time_dependent),
@@ -463,7 +464,8 @@ namespace polyfem::solver
 		if (scalars.rows() != 1 || scalars.cols() != 3)
 			log_and_throw_error("Restart state {}: contact_scalars has {} entries, expected 3", path, scalars.size());
 		barrier_stiffness_ = scalars(0);
-		max_barrier_stiffness_ = scalars(1);
+		// Older fixed-stiffness checkpoints could contain uninitialized bytes here.
+		max_barrier_stiffness_ = use_adaptive_barrier_stiffness_ ? scalars(1) : 0.0;
 		prev_distance_ = scalars(2);
 		return true;
 	}
