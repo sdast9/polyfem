@@ -87,7 +87,7 @@ namespace polyfem
 				if (!volume)
 				{
 					const Eigen::Matrix2d ends = tensor ? BoundarySampler::quad_local_node_coordinates_from_edge(local) : BoundarySampler::tri_local_node_coordinates_from_edge(local);
-					return {(ends.row(0) - ends.row(1)).transpose(), Eigen::VectorXd()};
+					return {{(ends.row(0) - ends.row(1)).transpose(), Eigen::VectorXd()}};
 				}
 
 				const Eigen::MatrixXd corners = tensor ? BoundarySampler::hex_local_node_coordinates_from_face(local) : BoundarySampler::tet_local_node_coordinates_from_face(local);
@@ -95,7 +95,7 @@ namespace polyfem
 				const Eigen::Vector3d dv = (corners.row(0) - corners.row(tensor ? 3 : 2)).transpose();
 				if (du.cross(dv).dot(normals.row(0)) < 0)
 					du *= -1;
-				return {du, dv};
+				return {{du, dv}};
 			}
 
 			Eigen::Matrix3d wedge_product(const Eigen::Vector3d &a, const Eigen::Vector3d &b)
