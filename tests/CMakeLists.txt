@@ -52,6 +52,7 @@ set(test_sources
   test_pressure_assembler.cpp
   test_pressure_export.cpp
   test_pressure_patch_classification.cpp
+  test_pressure_tensor_product.cpp
   test_physics_oracles.cpp
   test_quadrature.cpp
   test_rbf.cpp

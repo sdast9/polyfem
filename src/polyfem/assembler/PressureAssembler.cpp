@@ -10,6 +10,7 @@
 #include <polyfem/autogen/auto_p_bases.hpp>
 #include <polyfem/io/Evaluator.hpp>
 
+#include <array>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -58,6 +59,45 @@ namespace polyfem
 				std::vector<Eigen::Triplet<double>> entries;
 			};
 
+			// BoundarySampler returns weights scaled by a constant rest measure.
+			// Undo it once. The deformed area vector (including the local Jacobian
+			// on a warped brick) is integrated at each point by the callers.
+			// Keep one oriented reference frame for volume, force and tangent.
+			std::array<Eigen::VectorXd, 2> pressure_quadrature(
+				const LocalBoundary &lb, const int i, const Mesh &mesh, const QuadratureOrders &order,
+				Eigen::MatrixXd &uv, Eigen::MatrixXd &points, Eigen::MatrixXd &normals, Eigen::VectorXd &weights)
+			{
+				const int local = lb[i];
+				const int gid = lb.global_primitive_id(i);
+				const bool volume = mesh.is_volume();
+				const bool tensor = lb.type() == (volume ? BoundaryType::QUAD : BoundaryType::QUAD_LINE);
+				const bool simplex = lb.type() == (volume ? BoundaryType::TRI : BoundaryType::TRI_LINE);
+				const int count = volume ? (tensor ? 6 : 4) : (tensor ? 4 : 3);
+				if ((!tensor && !simplex) || local < 0 || local >= count)
+					log_and_throw_error("Unsupported pressure facet {} (local index {}). Pressure requires triangles, quadrilaterals, tetrahedra or hexahedra.", gid, local);
+
+				if (!BoundarySampler::boundary_quadrature(lb, order, mesh, i, false, uv, points, normals, weights) || weights.size() == 0)
+					log_and_throw_error("No quadrature points for pressure facet {}.", gid);
+
+				const double scale = volume ? (tensor ? mesh.quad_area(gid) : 2 * mesh.tri_area(gid)) : mesh.edge_length(gid);
+				if (!(scale > 0) || !std::isfinite(scale))
+					log_and_throw_error("Invalid rest measure for pressure facet {}.", gid);
+				weights /= scale;
+
+				if (!volume)
+				{
+					const Eigen::Matrix2d ends = tensor ? BoundarySampler::quad_local_node_coordinates_from_edge(local) : BoundarySampler::tri_local_node_coordinates_from_edge(local);
+					return {(ends.row(0) - ends.row(1)).transpose(), Eigen::VectorXd()};
+				}
+
+				const Eigen::MatrixXd corners = tensor ? BoundarySampler::hex_local_node_coordinates_from_face(local) : BoundarySampler::tet_local_node_coordinates_from_face(local);
+				Eigen::Vector3d du = (corners.row(0) - corners.row(1)).transpose();
+				const Eigen::Vector3d dv = (corners.row(0) - corners.row(tensor ? 3 : 2)).transpose();
+				if (du.cross(dv).dot(normals.row(0)) < 0)
+					du *= -1;
+				return {du, dv};
+			}
+
 			Eigen::Matrix3d wedge_product(const Eigen::Vector3d &a, const Eigen::Vector3d &b)
 			{
 				return a * b.transpose() - b * a.transpose();
@@ -99,18 +139,8 @@ namespace polyfem
 					for (int i = 0; i < lb.size(); ++i)
 					{
 						const int primitive_global_id = lb.global_primitive_id(i);
-						const auto nodes = bs.local_nodes_for_primitive(primitive_global_id, mesh_);
-
-						bool has_samples = utils::BoundarySampler::boundary_quadrature(lb, resolution, mesh_, i, false, uv, points, normals, weights);
-						if (mesh_.is_volume())
-							weights /= 2 * mesh_.tri_area(primitive_global_id);
-						else
-							weights /= mesh_.edge_length(primitive_global_id);
+						const auto frame = pressure_quadrature(lb, i, mesh_, resolution, uv, points, normals, weights);
 						g_3.setZero(normals.rows(), normals.cols());
-
-						if (!has_samples)
-							continue;
-
 						global_primitive_ids.setConstant(weights.size(), primitive_global_id);
 
 						vals.compute(e, mesh_.is_volume(), points, bs, gbs);
@@ -144,19 +174,15 @@ namespace polyfem
 							if (mesh_.is_volume())
 							{
 								Eigen::Vector3d g1, g2, g3;
-								auto endpoints = utils::BoundarySampler::tet_local_node_coordinates_from_face(lb[i]);
-								g1 = trafo * (endpoints.row(0) - endpoints.row(1)).transpose();
-								g2 = trafo * (endpoints.row(0) - endpoints.row(2)).transpose();
-								if (lb[i] == 0)
-									g1 *= -1;
+								g1 = trafo * frame[0];
+								g2 = trafo * frame[1];
 								g3 = g1.cross(g2);
 								g_3.row(n) = g3.transpose();
 							}
 							else
 							{
 								Eigen::Vector2d g1, g3;
-								auto endpoints = utils::BoundarySampler::tri_local_node_coordinates_from_edge(lb[i]);
-								g1 = trafo * (endpoints.row(0) - endpoints.row(1)).transpose();
+								g1 = trafo * frame[0];
 								g3(0) = -g1(1);
 								g3(1) = g1(0);
 								g_3.row(n) = g3.transpose();
@@ -221,18 +247,9 @@ namespace polyfem
 					for (int i = 0; i < lb.size(); ++i)
 					{
 						const int primitive_global_id = lb.global_primitive_id(i);
+						const auto frame = pressure_quadrature(lb, i, mesh_, resolution, uv, points, normals, weights);
 						const auto nodes = bs.local_nodes_for_primitive(primitive_global_id, mesh_);
-
-						bool has_samples = utils::BoundarySampler::boundary_quadrature(lb, resolution, mesh_, i, false, uv, points, normals, weights);
-						if (mesh_.is_volume())
-							weights /= 2 * mesh_.tri_area(primitive_global_id);
-						else
-							weights /= mesh_.edge_length(primitive_global_id);
 						g_3.setZero(normals.rows(), normals.cols());
-
-						if (!has_samples)
-							continue;
-
 						global_primitive_ids.setConstant(weights.size(), primitive_global_id);
 
 						vals.compute(e, mesh_.is_volume(), points, bs, gbs);
@@ -265,19 +282,15 @@ namespace polyfem
 							if (mesh_.is_volume())
 							{
 								Eigen::Vector3d g1, g2, g3;
-								auto endpoints = utils::BoundarySampler::tet_local_node_coordinates_from_face(lb[i]);
-								g1 = trafo * (endpoints.row(0) - endpoints.row(1)).transpose();
-								g2 = trafo * (endpoints.row(0) - endpoints.row(2)).transpose();
-								if (lb[i] == 0)
-									g1 *= -1;
+								g1 = trafo * frame[0];
+								g2 = trafo * frame[1];
 								g3 = g1.cross(g2);
 								g_3.row(n) = g3.transpose();
 							}
 							else
 							{
 								Eigen::Vector2d g1, g3;
-								auto endpoints = utils::BoundarySampler::tri_local_node_coordinates_from_edge(lb[i]);
-								g1 = trafo * (endpoints.row(0) - endpoints.row(1)).transpose();
+								g1 = trafo * frame[0];
 								g3(0) = -g1(1);
 								g3(1) = g1(0);
 								g_3.row(n) = g3.transpose();
@@ -347,22 +360,14 @@ namespace polyfem
 					for (int i = 0; i < lb.size(); ++i)
 					{
 						const int primitive_global_id = lb.global_primitive_id(i);
-						const auto nodes = bs.local_nodes_for_primitive(primitive_global_id, mesh_);
 						const int curr_boundary_id = mesh_.get_boundary_id(primitive_global_id);
 
 						if (curr_boundary_id != boundary_id)
 							continue;
 
-						bool has_samples = utils::BoundarySampler::boundary_quadrature(lb, resolution, mesh_, i, false, uv, points, normals, weights);
-						if (mesh_.is_volume())
-							weights /= 2 * mesh_.tri_area(primitive_global_id);
-						else
-							weights /= mesh_.edge_length(primitive_global_id);
+						const auto frame = pressure_quadrature(lb, i, mesh_, resolution, uv, points, normals, weights);
+						const auto nodes = bs.local_nodes_for_primitive(primitive_global_id, mesh_);
 						g_3.setZero(normals.rows(), normals.cols());
-
-						if (!has_samples)
-							continue;
-
 						global_primitive_ids.setConstant(weights.size(), primitive_global_id);
 
 						vals.compute(e, mesh_.is_volume(), points, bs, gbs);
@@ -395,19 +400,15 @@ namespace polyfem
 							if (mesh_.is_volume())
 							{
 								Eigen::Vector3d g1, g2, g3;
-								auto endpoints = utils::BoundarySampler::tet_local_node_coordinates_from_face(lb[i]);
-								g1 = trafo * (endpoints.row(0) - endpoints.row(1)).transpose();
-								g2 = trafo * (endpoints.row(0) - endpoints.row(2)).transpose();
-								if (lb[i] == 0)
-									g1 *= -1;
+								g1 = trafo * frame[0];
+								g2 = trafo * frame[1];
 								g3 = g1.cross(g2);
 								g_3.row(n) = g3.transpose();
 							}
 							else
 							{
 								Eigen::Vector2d g1, g3;
-								auto endpoints = utils::BoundarySampler::tri_local_node_coordinates_from_edge(lb[i]);
-								g1 = trafo * (endpoints.row(0) - endpoints.row(1)).transpose();
+								g1 = trafo * frame[0];
 								g3(0) = -g1(1);
 								g3(1) = g1(0);
 								g_3.row(n) = g3.transpose();
@@ -476,28 +477,11 @@ namespace polyfem
 					for (int i = 0; i < lb.size(); ++i)
 					{
 						const int primitive_global_id = lb.global_primitive_id(i);
+						const auto frame = pressure_quadrature(lb, i, mesh_, resolution, uv, points, normals, weights);
 						const auto nodes = bs.local_nodes_for_primitive(primitive_global_id, mesh_);
-
-						bool has_samples = utils::BoundarySampler::boundary_quadrature(lb, resolution, mesh_, i, false, uv, points, normals, weights);
-						std::vector<Eigen::VectorXd> param_chain_rule;
-						if (mesh_.is_volume())
-						{
-							weights /= 2 * mesh_.tri_area(primitive_global_id);
-							g_1.setZero(normals.rows(), normals.cols());
-							g_2.setZero(normals.rows(), normals.cols());
-							g_3.setZero(normals.rows(), normals.cols());
-
-							auto endpoints = utils::BoundarySampler::tet_local_node_coordinates_from_face(lb[i]);
-							param_chain_rule = {(endpoints.row(0) - endpoints.row(1)).transpose(), (endpoints.row(0) - endpoints.row(2)).transpose()};
-							if (lb[i] == 0)
-								param_chain_rule[0] *= -1;
-						}
-						else
-							assert(false);
-
-						if (!has_samples)
-							continue;
-
+						g_1.setZero(normals.rows(), normals.cols());
+						g_2.setZero(normals.rows(), normals.cols());
+						g_3.setZero(normals.rows(), normals.cols());
 						global_primitive_ids.setConstant(weights.size(), primitive_global_id);
 
 						vals.compute(e, mesh_.is_volume(), points, bs, gbs);
@@ -530,11 +514,8 @@ namespace polyfem
 							if (mesh_.is_volume())
 							{
 								Eigen::Vector3d g1, g2, g3;
-								auto endpoints = utils::BoundarySampler::tet_local_node_coordinates_from_face(lb[i]);
-								g1 = trafo * (endpoints.row(0) - endpoints.row(1)).transpose();
-								g2 = trafo * (endpoints.row(0) - endpoints.row(2)).transpose();
-								if (lb[i] == 0)
-									g1 *= -1;
+								g1 = trafo * frame[0];
+								g2 = trafo * frame[1];
 								g3 = g1.cross(g2);
 
 								g_1.row(n) = g1.transpose();
@@ -589,8 +570,8 @@ namespace polyfem
 											double value = 0;
 											for (int alpha = 0; alpha < size_ - 1; ++alpha)
 											{
-												auto a = vj.val(p) * g_3_wedge_g_up[alpha].row(di) * (grad_phi_i * param_chain_rule[alpha]);
-												auto b = (g_3_wedge_g_up[alpha] * (grad_phi_j * param_chain_rule[alpha])).row(di) * vi.val(p);
+												auto a = vj.val(p) * g_3_wedge_g_up[alpha].row(di) * (grad_phi_i * frame[alpha]);
+												auto b = (g_3_wedge_g_up[alpha] * (grad_phi_j * frame[alpha])).row(di) * vi.val(p);
 												value += pressure_vals(p) * (a(0) + b(0)) * weights(p);
 											}
 											local_hessian(nodes(ni) * size_ + di, nodes(nj) * size_ + dj) += value;
@@ -663,19 +644,8 @@ namespace polyfem
 					for (int i = 0; i < lb.size(); ++i)
 					{
 						const int primitive_global_id = lb.global_primitive_id(i);
+						const auto frame = pressure_quadrature(lb, i, mesh_, resolution, uv, points, normals, weights);
 						const auto nodes = bs.local_nodes_for_primitive(primitive_global_id, mesh_);
-
-						bool has_samples = utils::BoundarySampler::boundary_quadrature(lb, resolution, mesh_, i, false, uv, points, normals, weights);
-						std::vector<Eigen::VectorXd> param_chain_rule;
-
-						if (!has_samples)
-							continue;
-
-						if (mesh_.is_volume())
-							assert(false);
-						else
-							weights /= mesh_.edge_length(primitive_global_id);
-
 						global_primitive_ids.setConstant(weights.size(), primitive_global_id);
 
 						vals.compute(e, mesh_.is_volume(), points, bs, gbs);
@@ -713,15 +683,13 @@ namespace polyfem
 							{
 								Eigen::MatrixXd g_3_grad_local(size_, vals.basis_values.size() * size_);
 								g_3_grad_local.setZero();
-								auto endpoints = utils::BoundarySampler::tri_local_node_coordinates_from_edge(lb[i]);
-								Eigen::VectorXd reference_normal = (endpoints.row(0) - endpoints.row(1)).transpose();
 								int b_count = 0;
 								for (const auto &b : vals.basis_values)
 								{
 									for (const auto &g : b.global)
 										for (int d = 0; d < size_; ++d)
 											for (int k = 0; k < size_; ++k)
-												g_3_grad_local(1 - d, b_count * size_ + d) += b.grad(n, k) * reference_normal(k);
+												g_3_grad_local(1 - d, b_count * size_ + d) += b.grad(n, k) * frame[0](k);
 									++b_count;
 								}
 								g_3_grad_local.row(0) *= -1;
@@ -808,7 +776,7 @@ namespace polyfem
 			std::vector<PressurePatch> patches;
 
 			// One entry per loaded face. A rim candidate ("entity") is an edge
-			// of a triangle in 3D (key: sorted corner node pair) or an end
+			// of a triangle or quadrilateral in 3D (key: sorted corner node pair) or an end
 			// vertex of a segment in 2D (key: corner node, -1).
 			using Key = std::pair<int, int>;
 			std::vector<mesh::LocalBoundary> faces;
@@ -830,7 +798,8 @@ namespace polyfem
 					faces.emplace_back(lb.element_id(), lb.type());
 					faces.back().add_boundary_primitive(lb.global_primitive_id(i), lb.local_primitive_id(i));
 
-					if (!((lb.type() == BoundaryType::TRI_LINE) || (lb.type() == BoundaryType::TRI)))
+					if (lb.type() != BoundaryType::TRI_LINE && lb.type() != BoundaryType::QUAD_LINE
+						&& lb.type() != BoundaryType::TRI && lb.type() != BoundaryType::QUAD)
 					{
 						unknown = true;
 						continue;
@@ -844,7 +813,7 @@ namespace polyfem
 
 					if (size_ == 2)
 					{
-						// tri_edge_local_nodes orders the two endpoints around the edge-interior nodes.
+						// Both edge types order the two endpoints around the edge-interior nodes.
 						if (nodes.size() < 2 || corner(0) < 0 || corner(nodes.size() - 1) < 0)
 						{
 							unknown = true;
@@ -859,26 +828,33 @@ namespace polyfem
 						continue;
 					}
 
-					// Triangle nodes: three corners, then the p - 1 nodes of edge k
-					// (corners k and k + 1) for k = 0, 1, 2, then interior nodes.
-					int p = 1;
-					while (p < 32 && 3 + 3 * (p - 1) + std::max(0, (p - 1) * (p - 2) / 2) != nodes.size())
-						++p;
-					if (p == 32 || corner(0) < 0 || corner(1) < 0 || corner(2) < 0)
+					// Both Lagrange face layouts list corners cyclically, then
+					// the p - 1 nodes of each edge, then any face-interior nodes.
+					const bool quad = lb.type() == BoundaryType::QUAD;
+					const int corners = quad ? 4 : 3;
+					const int p = nodes.size() >= corners ? bs.bases[nodes(0)].order() : 0;
+					const bool valid = quad ? (nodes.size() == (p + 1) * (p + 1) || nodes.size() == 4 * p)
+											: (nodes.size() == (p + 1) * (p + 2) / 2);
+					if (p < 1 || !valid)
 					{
 						unknown = true;
 						continue;
 					}
-					for (int k = 0; k < 3; ++k)
+					for (int k = 0; k < corners; ++k)
 					{
-						const int a = corner(k), b = corner((k + 1) % 3);
+						const int a = corner(k), b = corner((k + 1) % corners);
+						if (a < 0 || b < 0)
+						{
+							unknown = true;
+							break;
+						}
 						const Key key{std::min(a, b), std::max(a, b)};
 						entity_faces[key].push_back(face_id);
 						std::set<int> &on_edge = entity_nodes[key];
 						add_globals(bs.bases[nodes(k)], on_edge);
-						add_globals(bs.bases[nodes((k + 1) % 3)], on_edge);
+						add_globals(bs.bases[nodes((k + 1) % corners)], on_edge);
 						for (int m = 0; m < p - 1; ++m)
-							add_globals(bs.bases[nodes(3 + k * (p - 1) + m)], on_edge);
+							add_globals(bs.bases[nodes(corners + k * (p - 1) + m)], on_edge);
 					}
 				}
 			}
@@ -978,8 +954,7 @@ namespace polyfem
 				const int e = lb.element_id();
 				for (int i = 0; i < lb.size(); ++i)
 				{
-					if (!utils::BoundarySampler::boundary_quadrature(lb, resolution, mesh_, i, false, uv, points, normals, weights) || weights.size() == 0)
-						return PressureDistribution::Unknown;
+					pressure_quadrature(lb, i, mesh_, resolution, uv, points, normals, weights);
 					vals.compute(e, mesh_.is_volume(), points, bases_[e], gbases_[e]);
 					global_primitive_ids.setConstant(weights.size(), lb.global_primitive_id(i));
 					problem_.pressure_bc(mesh_, global_primitive_ids, uv, vals.val, normals, t, pressure_vals);
