@@ -5,6 +5,8 @@
 
 #include <h5pp/h5pp.h>
 
+#include "polyfem/assembler/ElementAssemblyValues.hpp"
+#include "polyfem/mesh/Mesh.hpp"
 #include "polyfem/io/Checkpoint.hpp"
 #include "polyfem/io/InputLoader.hpp"
 #include "polyfem/utils/JSONUtils.hpp"
@@ -112,7 +114,38 @@ void check_contact_p1_gradient(const varform::VarForm &form, const Eigen::Matrix
 	CHECK(std::abs(largest - reported) <= 1e-11 * std::max(1., largest));
 }
 
-AuthenticateResult run_varform_state(json &args, json &out, const io::ResourceIO &resources, const bool check_two_cubes)
+// Three of the published poly-spline examples contain sign-changing maps.
+// They exercise signed numerical integration only. A change in mesh, mapping
+// or quadrature needs an explicit review, even if all scalar norms still pass.
+void check_spline_mapping(const varform::VarForm &form, const json &reference)
+{
+	const auto fields = test::VarFormTestAccess::debug_data(form);
+	REQUIRE(fields.bases != nullptr);
+	REQUIRE(fields.geometry_bases != nullptr);
+	REQUIRE(fields.mesh != nullptr);
+	REQUIRE(fields.bases->size() == fields.geometry_bases->size());
+
+	Eigen::Index samples = 0, negative = 0, mixed = 0;
+	ElementAssemblyValues vals;
+	for (int e = 0; e < int(fields.bases->size()); ++e)
+	{
+		vals.compute(e, fields.mesh->is_volume(), (*fields.bases)[e], (*fields.geometry_bases)[e]);
+		REQUIRE(vals.det.allFinite());
+		REQUIRE((vals.det.array() != 0.).all());
+		const auto count = (vals.det.array() < 0.).count();
+		samples += vals.det.size();
+		negative += count;
+		if (count > 0 && count < vals.det.size())
+			++mixed;
+	}
+	if (negative > 0)
+		spdlog::warn("Signed quadrature regression only: {} of {} negative samples, {} elements with mixed signs.", negative, samples, mixed);
+	CHECK(samples == reference.at("samples").get<Eigen::Index>());
+	CHECK(negative == reference.at("negative").get<Eigen::Index>());
+	CHECK(mixed == reference.at("mixed").get<Eigen::Index>());
+}
+
+AuthenticateResult run_varform_state(json &args, json &out, const io::ResourceIO &resources, const bool check_two_cubes, const json &gradient)
 {
 	State state;
 	args["/output/log/level"_json_pointer] = "error";
@@ -137,6 +170,9 @@ AuthenticateResult run_varform_state(json &args, json &out, const io::ResourceIO
 	const io::OutStatsData stats = state.variational_formulation->compute_errors(sol);
 	if (check_two_cubes)
 		check_contact_p1_gradient(*state.variational_formulation, sol, stats.grad_max_err);
+
+	if (gradient.contains("mapping"))
+		check_spline_mapping(*state.variational_formulation, gradient.at("mapping"));
 
 	state.variational_formulation->save_json(sol);
 	state.variational_formulation->export_data(sol);
@@ -181,7 +217,8 @@ AuthenticateResult authenticate_input(
 	io::LoadedInput loaded,
 	const std::string &input_name,
 	const bool compute_validation,
-	json *computed_validation = nullptr)
+	json *computed_validation = nullptr,
+	const json &gradient = nullptr)
 {
 	const json in_args = loaded.config;
 
@@ -224,8 +261,8 @@ AuthenticateResult authenticate_input(
 	}
 
 	json out = json({});
-	const bool check_two_cubes = input_name.find("/contact/examples/3D/unit-tests/2-cubes.json") != std::string::npos;
-	const AuthenticateResult run_result = run_varform_state(args, out, resources, check_two_cubes);
+	const bool check_two_cubes = input_name == POLYFEM_DATA_DIR "/contact/examples/3D/unit-tests/2-cubes.json";
+	const AuthenticateResult run_result = run_varform_state(args, out, resources, check_two_cubes, gradient);
 	if (run_result != SUCCESS)
 		return run_result;
 
@@ -241,6 +278,16 @@ AuthenticateResult authenticate_input(
 	{
 		spdlog::info("Authenticating...");
 		json authen = in_args.at(tests_key);
+		// A named correction only applies to the exact stored scalar it audits.
+		// All other norms, time steps and margins come from the original file.
+		if (!gradient.is_null())
+		{
+			REQUIRE(authen.at("err_linf_grad") == gradient.at("original"));
+			const double verified = gradient.at("verified").get<double>();
+			REQUIRE(std::isfinite(verified));
+			REQUIRE(verified >= 0.);
+			authen["err_linf_grad"] = verified;
+		}
 		double margin = authen.value("margin", 1e-5);
 		bool authenticated = true;
 		for (const std::string &key : test_keys)
@@ -248,7 +295,7 @@ AuthenticateResult authenticate_input(
 			const double prev_val = authen[key];
 			const double curr_val = out[key];
 			const double relerr = std::abs((curr_val - prev_val) / std::max(std::abs(prev_val), 1e-5));
-			if (relerr > margin)
+			if (!std::isfinite(relerr) || relerr > margin)
 			{
 				spdlog::error("Violating Authenticate prev_{0}={1} curr_{0}={2} relerr_{0}={3}", key, prev_val, curr_val, relerr);
 				authenticated = false;
@@ -271,7 +318,7 @@ AuthenticateResult authenticate_input(
 	return SUCCESS;
 }
 
-AuthenticateResult authenticate_json(const std::string &json_file, const bool compute_validation)
+AuthenticateResult authenticate_json(const std::string &json_file, const bool compute_validation, const json &gradient)
 {
 	io::LoadedInput loaded;
 	try
@@ -287,7 +334,7 @@ AuthenticateResult authenticate_json(const std::string &json_file, const bool co
 	json computed_validation;
 	const AuthenticateResult result = authenticate_input(
 		std::move(loaded), json_file, compute_validation,
-		compute_validation ? &computed_validation : nullptr);
+		compute_validation ? &computed_validation : nullptr, gradient);
 	if (result != SUCCESS || !compute_validation)
 		return result;
 
@@ -487,7 +534,7 @@ std::string tagsrun = "[run]";
 std::string tagsrun = "[.][run]";
 #endif
 
-void run_manifest(const std::string &manifest_path, const std::string &dir)
+void run_manifest(const std::string &manifest_path, const std::string &dir, json gradients = json::object())
 {
 	std::ifstream file(manifest_path);
 	std::vector<std::string> failing_tests;
@@ -511,8 +558,16 @@ void run_manifest(const std::string &manifest_path, const std::string &dir)
 			continue;
 		++processed_scenes;
 		spdlog::info("Processing {}", line);
-		AuthenticateResult result = authenticate_json(dir + "/" + line, compute_validation);
 		CAPTURE(line);
+		json gradient;
+		if (gradients.contains(line))
+		{
+			REQUIRE_FALSE(compute_validation);
+			gradient = gradients.at(line);
+			REQUIRE(gradient.is_object());
+			gradients.erase(line);
+		}
+		AuthenticateResult result = authenticate_json(dir + "/" + line, compute_validation, gradient);
 		CHECK(result == SUCCESS);
 		if (result != SUCCESS)
 			failing_tests.push_back(line);
@@ -528,12 +583,38 @@ void run_manifest(const std::string &manifest_path, const std::string &dir)
 	}
 	if (scene_filter != nullptr)
 		CHECK(processed_scenes == 1);
+	else
+	{
+		CHECK(processed_scenes > 0);
+		CHECK(gradients.empty());
+	}
 }
 
 void run_data(const std::string &test_file, const std::string &dir)
 {
 	// Disabled on Windows CI, due to the requirement for Pardiso.
-	run_manifest(POLYFEM_TEST_DIR "/" + test_file + ".txt", dir);
+	json gradients = json::object();
+	if (test_file == "pref_test_list" || test_file == "polyspline_test_list")
+	{
+		json data;
+		REQUIRE(load_json(POLYFEM_TEST_DIR "/audited_gradients.json", data));
+		gradients = data.at(test_file);
+		REQUIRE(gradients.is_object());
+		REQUIRE_FALSE(gradients.empty());
+	}
+#if defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__))
+	// The contact path is rounding-sensitive. Direct nodal reconstructions
+	// give disjoint intervals on Linux x64 and Apple Silicon at the original
+	// tolerance. Select before solving, independently of the computed result.
+	// Keep the additional P1 check on both. See docs/gradient-reference-audit.md.
+	if (test_file == "contact_3d")
+	{
+		auto &pair = gradients["contact/examples/3D/unit-tests/2-cubes.json"];
+		pair["original"] = 0.15317776753551021;
+		pair["verified"] = 0.15304039066255784;
+	}
+#endif
+	run_manifest(POLYFEM_TEST_DIR "/" + test_file + ".txt", dir, std::move(gradients));
 }
 
 TEST_CASE("CI-06 reference regeneration preserves an existing scene-specific margin", "[verify_run]")

@@ -1,4 +1,4 @@
-# data (https://github.com/sdast9/polyfem-data, branch fable-fixtures: the
+# data (https://github.com/sdast9/polyfem-data, branch fable-fixtures-upstream-merge: the
 # upstream https://github.com/polyfem/polyfem-data set plus this fork's fixture
 # changes -- CI-03 (2026-09-21): three historical friction fixtures state the
 # lag budget their references were generated under and get current-defaults
@@ -13,6 +13,8 @@
 # 5e-3 since aed03ab (the fork's AL mass normalization makes the scene
 # roundoff-sensitive, one-ulp spread up to 3e-3); see
 # docs/ci-portability-plan.md and docs/ci-06-validation.md)
+# The gradient reference audit updates 55 individual err_linf_grad values
+# only. See docs/gradient-reference-audit.md for the independent checks.
 # License: MIT
 
 if(TARGET polyfem::data)
@@ -42,7 +44,7 @@ else()
         PREFIX ${FETCHCONTENT_BASE_DIR}/polyfem-test-data
         SOURCE_DIR ${POLYFEM_DATA_DIR}
         GIT_REPOSITORY https://github.com/sdast9/polyfem-data
-        GIT_TAG cd91abdd46dc68b96ac781a7d5e4c507788033db
+        GIT_TAG 15486b21e6b5060173e06c6ef564e174015dff08
         CONFIGURE_COMMAND ""
         BUILD_COMMAND ""
         INSTALL_COMMAND ""

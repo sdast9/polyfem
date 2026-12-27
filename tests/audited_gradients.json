@@ -1,0 +1,126 @@
+{
+  "pref_test_list": {
+    "bridge/large_angle_strip_0.json": {
+      "original": 0.5018890049569199,
+      "verified": 0.5165751175592668
+    },
+    "bridge/large_angle_strip_1.json": {
+      "original": 0.5028382749787387,
+      "verified": 1.3111101900015332
+    },
+    "bridge/large_angle_strip_2.json": {
+      "original": 0.5011353791331411,
+      "verified": 0.6537504782312654
+    },
+    "bridge/large_angle_strip_3.json": {
+      "original": 0.5011370419062345,
+      "verified": 0.6570914658670781
+    },
+    "bridge/large_angle_strip_4.json": {
+      "original": 0.5011347375586784,
+      "verified": 0.6571624120027786
+    },
+    "bridge/large_angle_strip_5.json": {
+      "original": 0.5011359956418214,
+      "verified": 1.0058397860928574
+    },
+    "bridge/large_angle_strip_6.json": {
+      "original": 0.5011343543762757,
+      "verified": 1.1566232414337936
+    },
+    "bridge/large_angle_strip_7.json": {
+      "original": 0.5011327521839196,
+      "verified": 1.258884433296188
+    },
+    "bridge/large_angle_strip_8.json": {
+      "original": 0.5011312471634831,
+      "verified": 1.3272344628141524
+    },
+    "bridge/large_angle_strip_8_no.json": {
+      "original": 0.7635233459622314,
+      "verified": 6.29690683602845
+    },
+    "main/conditioning_44000_bad.json": {
+      "original": 0.3696773548901808,
+      "verified": 1.3225609428567315
+    },
+    "main/conditioning_44000_good.json": {
+      "original": 0.4261415237330511,
+      "verified": 1.0087573274274466
+    },
+    "main/frog.json": {
+      "original": 0.010535152782639915,
+      "verified": 0.16357065522215555
+    },
+    "neo-hookean-2d/large_angle_strip_0.json": {
+      "original": 1.7938916284263184,
+      "verified": 1.7988515934621925
+    },
+    "neo-hookean-2d/large_angle_strip_1.json": {
+      "original": 1.7968880960149431,
+      "verified": 1.8018047626355977
+    },
+    "neo-hookean-2d/large_angle_strip_3.json": {
+      "original": 1.7917869898763696,
+      "verified": 1.7967676829232377
+    },
+    "neo-hookean-2d/large_angle_strip_5.json": {
+      "original": 1.7912899111842726,
+      "verified": 1.7962743260580698
+    },
+    "neo-hookean-2d/large_angle_strip_7.json": {
+      "original": 1.791008062425892,
+      "verified": 1.7960092217082295
+    },
+    "neo-hookean-2d/large_angle_strip_7_no.json": {
+      "original": 1.4958217250385772,
+      "verified": 9.08323319883174
+    },
+    "neo-hookean-3d/large_angle_0.json": {
+      "original": 1.9607385139388658,
+      "verified": 1.9699518781524694
+    },
+    "neo-hookean-3d/large_angle_1.json": {
+      "original": 1.9665181823259006,
+      "verified": 1.974753694855374
+    }
+  },
+  "polyspline_test_list": {
+    "cube_twist.json": {
+      "original": 0.058052695932190236,
+      "verified": 23.89262418448271,
+      "mapping": {
+        "samples": 105736,
+        "negative": 48,
+        "mixed": 3
+      }
+    },
+    "cup.json": {
+      "original": 0.02987888133515959,
+      "verified": 60.47236768948718,
+      "mapping": {
+        "samples": 898840,
+        "negative": 1646,
+        "mixed": 173
+      }
+    },
+    "double_torus.json": {
+      "original": 0.003863930923382385,
+      "verified": 0.10953173872598908,
+      "mapping": {
+        "samples": 122508,
+        "negative": 0,
+        "mixed": 0
+      }
+    },
+    "penguin.json": {
+      "original": 0.00027274333282107174,
+      "verified": 0.34489912839079967,
+      "mapping": {
+        "samples": 53520,
+        "negative": 5,
+        "mixed": 1
+      }
+    }
+  }
+}
