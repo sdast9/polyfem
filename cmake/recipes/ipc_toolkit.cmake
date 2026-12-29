@@ -29,6 +29,10 @@
 # NormalCollisions::set_separate_signed_contributions keeps positive and
 # negative contributions to one stencil in separate collisions; off by
 # default (every other configuration builds the merged set as before).
+# 34c70f49 backports the edge-triangle predicate fix from ipc-sim/ipc-toolkit
+# PR 335 and the split libigl predicate headers it requires.
+# 572a19e8 updates Tight-Inclusion to 1.1.1 for a conservative CCD
+# roundoff bound at translated coordinates (upstream PR 313).
 # License: MIT
 
 if(TARGET ipc::toolkit)
@@ -38,4 +42,4 @@ endif()
 message(STATUS "Third-party: creating target 'ipc::toolkit'")
 
 include(CPM)
-CPMAddPackage("gh:sdast9/ipc-toolkit#706f55e8ff224478dafe50046c3d628ca508d60c")
+CPMAddPackage("gh:sdast9/ipc-toolkit#572a19e8de5ba638fc6ced75844ebf068f1b240b")

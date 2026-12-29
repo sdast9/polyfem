@@ -38,5 +38,7 @@ endif()
 message(STATUS "Third-party: creating target 'polysolve'")
 
 include(CPM)
-# Local candidate merge of upstream 2c11064 with the fork safeguards.
-CPMAddPackage("gh:sdast9/polysolve#d6b534de0f1c10a5098edd2a32c0352a6dacaeef")
+# 816f5f22 adds fmt 11 compatibility, confines the nanompi cache entry
+# to the shim directory and disables Hypre floating-point traps in Debug.
+# Preserve the fork callbacks, strategy diagnostics and Hypre/dimension.
+CPMAddPackage("gh:sdast9/polysolve#816f5f226381d8c7e8224dc80d09f87a1e5b8062")
