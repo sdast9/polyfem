@@ -431,15 +431,24 @@ def run_suite(cases, description):
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--expect-commit")
     parser.add_argument("--output", type=Path, help="Create this directory and retain inputs, logs, and measurements")
-    parser.add_argument("--case", choices=cases, action="append", help="Select one or more named cases")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--case", choices=cases, action="append", help="Select one or more named cases")
+    selection.add_argument("--partition", type=int, nargs=2, metavar=("PART", "TOTAL"),
+                           help="Run one group of the default cases, numbered from one")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
+    names = list(cases) if args.case is None else args.case
+    if args.partition is not None:
+        part, total = args.partition
+        if not 1 <= part <= total <= len(names):
+            parser.error("--partition requires 1 <= PART <= TOTAL <= number of cases")
+        names = names[part - 1::total]
+    require(len(set(names)) == len(names), "--case names must be distinct")
 
     def run(root):
         solver = Solver(binary, root, args.expect_commit)
         results = {}
-        require(len(set(args.case or ())) == len(args.case or ()), "--case names must be distinct")
-        for name in args.case or cases:
+        for name in names:
             case = Case(root, name)
             try:
                 cases[name](case, solver)

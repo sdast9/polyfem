@@ -130,10 +130,14 @@ catch_discover_tests(unit_tests ADD_TAGS_AS_LABELS EXTRA_ARGS --rng-seed 1)
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND AND TARGET PolyFEM_bin)
-  add_test(NAME simulation_oracles
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_simulation_oracles.py"
-            --binary "$<TARGET_FILE:PolyFEM_bin>")
-  set_tests_properties(simulation_oracles PROPERTIES LABELS "cli;simulation_oracles" TIMEOUT 180)
+  # The full sequence of Debug cases and their restarts exceeds one timeout.
+  # Keep the same timeout per group and distribute the complete case list.
+  foreach(part RANGE 1 5)
+    add_test(NAME simulation_oracles_${part}
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_simulation_oracles.py"
+              --binary "$<TARGET_FILE:PolyFEM_bin>" --partition ${part} 5)
+    set_tests_properties(simulation_oracles_${part} PROPERTIES LABELS "cli;simulation_oracles" TIMEOUT 180)
+  endforeach()
 
   # In Debug, running all six cases and their checkpoint continuations in
   # sequence can exceed 120 seconds. Keep the same timeout for each group.
