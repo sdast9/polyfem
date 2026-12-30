@@ -41,4 +41,4 @@ include(CPM)
 # 816f5f22 adds fmt 11 compatibility, confines the nanompi cache entry
 # to the shim directory and disables Hypre floating-point traps in Debug.
 # Preserve the fork callbacks, strategy diagnostics and Hypre/dimension.
-CPMAddPackage("gh:sdast9/polysolve#816f5f226381d8c7e8224dc80d09f87a1e5b8062")
+CPMAddPackage("gh:sdast9/polysolve#19db75cb1bf5af58399d81f324194e7190289043")
